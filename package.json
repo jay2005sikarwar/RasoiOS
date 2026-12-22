@@ -4,6 +4,9 @@
   "description": "RasoiOS: The World's First MCP-Powered AI Food Commerce Layer",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev": "tsx watch backend/src/index.ts",
     "dev:backend": "tsx watch backend/src/index.ts",

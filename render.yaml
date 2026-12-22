@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: rasoios-backend
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm install && npm run build:backend
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.17.0
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_PATH
+        value: ./backend/data/twiggy.sqlite
+      - key: ORDER_SIM_INTERVAL_MS
+        value: "8000"
+      - key: CONFIRMATION_TTL_SECONDS
+        value: "600"
+      - key: HIGH_VALUE_THRESHOLD_INR
+        value: "2000"
+      - key: AUTH_TOKEN_SECRET
+        generateValue: true
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_API_KEY
+        sync: false

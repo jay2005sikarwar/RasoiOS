@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Check, ChevronDown, ChevronRight, Code2, Copy, LogOut, Shield, X } from "lucide-react";
-import { api } from "../lib/api";
+import { api, getMcpUrl } from "../lib/api";
 import type { Diet, UserProfile } from "../lib/types";
 
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Pune", "Chennai"];
@@ -31,7 +31,7 @@ export const ProfileMcpDrawer: React.FC<{
   const [showDev, setShowDev] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const mcpUrl = `${window.location.origin}/mcp`;
+  const mcpUrl = getMcpUrl();
   const mcpConfigSnippet = JSON.stringify(
     {
       mcpServers: {

@@ -14,6 +14,7 @@ import {
   Terminal,
   X,
 } from "lucide-react";
+import { getApiOrigin, getMcpUrl } from "../lib/api";
 
 export type InfoTab = "developer" | "contact" | "privacy" | "terms" | "faq" | "sources";
 
@@ -77,8 +78,8 @@ export const InfoModal: React.FC<{
   const [contactError, setContactError] = useState("");
   const [contactSent, setContactSent] = useState(false);
 
-  const origin = window.location.origin;
-  const mcpUrl = `${origin}/mcp`;
+  const origin = getApiOrigin();
+  const mcpUrl = getMcpUrl();
 
   const evalCurl = `curl -X POST ${origin}/api/eval/token \\
   -H "Content-Type: application/json" \\

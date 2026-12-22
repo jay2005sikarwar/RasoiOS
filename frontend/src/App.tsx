@@ -19,7 +19,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { api, getSavedToken, saveToken, streamGenieChat } from "./lib/api";
+import { api, getApiUrl, getSavedToken, saveToken, streamGenieChat } from "./lib/api";
 import type {
   CartView,
   ChatMessage,
@@ -237,7 +237,7 @@ export default function App() {
   // Live SSE order status updates
   useEffect(() => {
     if (!user || !token) return;
-    const es = new EventSource(`/api/orders/stream?token=${encodeURIComponent(token)}`);
+    const es = new EventSource(getApiUrl(`/orders/stream?token=${encodeURIComponent(token)}`));
     es.addEventListener("order_update", (evt) => {
       try {
         const updated = JSON.parse((evt as MessageEvent).data) as OrderRecord;

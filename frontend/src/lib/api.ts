@@ -2,6 +2,21 @@ import type { CartView, OrderPreview, OrderRecord, RestaurantItem, ToolTraceEntr
 
 const TOKEN_KEY = "rasoios_token";
 
+/** Optional external backend origin for split Vercel + Render deployments (e.g. https://rasoios-backend.onrender.com). */
+export const API_ORIGIN = (import.meta.env.VITE_API_URL || "").trim().replace(/\/+$/, "");
+
+export function getApiOrigin(): string {
+  return API_ORIGIN || window.location.origin;
+}
+
+export function getApiUrl(path: string): string {
+  return `${API_ORIGIN}/api${path}`;
+}
+
+export function getMcpUrl(): string {
+  return `${getApiOrigin()}/mcp`;
+}
+
 export function getSavedToken(): string | null {
   return (
     localStorage.getItem(TOKEN_KEY) ||
@@ -30,7 +45,7 @@ async function apiFetch<T>(path: string, opts: RequestInit = {}): Promise<T> {
   };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const resp = await fetch(`/api${path}`, { ...opts, headers });
+  const resp = await fetch(getApiUrl(path), { ...opts, headers });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     throw new Error((data as { error?: string }).error || `Request failed (${resp.status})`);
@@ -195,7 +210,7 @@ export async function streamGenieChat(message: string, handlers: StreamHandlers)
   const timeout = setTimeout(() => controller.abort(), 28000);
   let resp: Response;
   try {
-    resp = await fetch("/api/agent/chat", {
+    resp = await fetch(getApiUrl("/agent/chat"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
