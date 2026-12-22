@@ -3,6 +3,13 @@
 
 Order food from **Claude Desktop**, **Cursor**, **MCP Inspector**, or **RasoiOS's dedicated Genie MCP Workspace** — backed by a per-user authenticated Commerce API, a remote Streamable HTTP MCP server (`/mcp`), and **code-enforced safety guardrails** across **120 restaurants and 3,000 dishes in 6 Indian cities** (Bengaluru, Mumbai, Delhi, Hyderabad, Pune & Chennai).
 
+## Live Deployment
+- **Frontend (Vercel)**: https://rasoi-os-psi.vercel.app
+- **Backend API (Render)**: https://rasoios-xc88.onrender.com
+- **Health Check**: https://rasoios-xc88.onrender.com/api/health
+- **Eval Token Endpoint**: `POST https://rasoios-xc88.onrender.com/api/eval/token`
+- **Remote MCP Endpoint**: `https://rasoios-xc88.onrender.com/mcp` *(Streamable HTTP, Bearer token auth)*
+
 ---
 
 ## Core Architecture

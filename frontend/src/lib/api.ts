@@ -2,8 +2,15 @@ import type { CartView, OrderPreview, OrderRecord, RestaurantItem, ToolTraceEntr
 
 const TOKEN_KEY = "rasoios_token";
 
-/** Optional external backend origin for split Vercel + Render deployments (e.g. https://rasoios-backend.onrender.com). */
-export const API_ORIGIN = (import.meta.env.VITE_API_URL || "").trim().replace(/\/+$/, "");
+const DEFAULT_PROD_API = "https://rasoios-xc88.onrender.com";
+
+/** Backend origin: uses VITE_API_URL when set, auto-connects Vercel deploys to Render, and stays same-origin locally. */
+export const API_ORIGIN = (
+  import.meta.env.VITE_API_URL ||
+  (typeof window !== "undefined" && window.location.hostname.endsWith(".vercel.app") ? DEFAULT_PROD_API : "")
+)
+  .trim()
+  .replace(/\/+$/, "");
 
 export function getApiOrigin(): string {
   return API_ORIGIN || window.location.origin;

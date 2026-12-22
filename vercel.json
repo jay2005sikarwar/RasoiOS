@@ -4,6 +4,14 @@
   "outputDirectory": "frontend/dist",
   "rewrites": [
     {
+      "source": "/api/:path*",
+      "destination": "https://rasoios-xc88.onrender.com/api/:path*"
+    },
+    {
+      "source": "/mcp",
+      "destination": "https://rasoios-xc88.onrender.com/mcp"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
