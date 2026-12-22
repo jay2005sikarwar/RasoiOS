@@ -1,0 +1,15 @@
+node_modules/
+dist/
+backend/dist/
+frontend/dist/
+.env
+backend/data/*.sqlite
+backend/data/*.sqlite-wal
+backend/data/*.sqlite-shm
+data/*.sqlite
+data/*.sqlite-wal
+data/*.sqlite-shm
+backend/evals/last_report.json
+backend/evals/last_report.md
+*.log
+.DS_Store
