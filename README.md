@@ -12,7 +12,7 @@ Twiggy Genie enables users to search restaurants, inspect menus, build carts, pr
 | :--- | :--- |
 | **Restaurants Seeded** | 120 (preserving original dataset IDs) |
 | **Dishes Seeded** | 3,000 |
-| **Cities Covered** | 6 (Bengaluru, Mumbai, Delhi, Hyderabad, Pune, Chennai) |
+| **Cities Covered** | 7 (Bengaluru, Mumbai, Delhi, Mathura, Hyderabad, Pune, Chennai) |
 | **MCP Tools Exposed** | 8 typed tools via Streamable HTTP |
 | **Automated Tests** | 13 / 13 passed (100%) |
 | **40-Intent Eval** | 40 / 40 passed (0 constraint violations) |
