@@ -1,4 +1,4 @@
-# 🧞‍♂️ Twiggy Genie
+# 🧞‍♂️ RasoiOS
 
 > **A smart, safety-first AI food delivery platform built around the Model Context Protocol (MCP).**
 
