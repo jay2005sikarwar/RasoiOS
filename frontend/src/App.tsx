@@ -19,7 +19,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { api, getApiUrl, getSavedToken, saveToken, streamGenieChat } from "./lib/api";
+import { api, getApiUrl, getSavedToken, saveToken, streamGenieChat, UNAUTHORIZED_EVENT } from "./lib/api";
 import type {
   CartView,
   ChatMessage,
@@ -233,6 +233,25 @@ export default function App() {
       browseScrollRef.current.scrollTop = 0;
     }
   }, [activeView, messages.length]);
+
+  // Auto sign-out cleanly whenever the server returns 401 (e.g. after a cloud restart clears sessions)
+  useEffect(() => {
+    const onUnauth = () => {
+      setUser(null);
+      setToken(null);
+      setCart(null);
+      setPreview(null);
+      setOrders([]);
+      setMessages([]);
+      setShowCatalog(false);
+      setShowProfile(false);
+      setActiveView("browse");
+      showToast("Session expired — please sign in again.", "err");
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauth);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauth);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Live SSE order status updates
   useEffect(() => {

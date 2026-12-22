@@ -2,6 +2,15 @@ import type { CartView, OrderPreview, OrderRecord, RestaurantItem, ToolTraceEntr
 
 const TOKEN_KEY = "rasoios_token";
 
+export const UNAUTHORIZED_EVENT = "rasoios:unauthorized";
+
+function handleUnauthorized(): void {
+  saveToken(null);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
+  }
+}
+
 const DEFAULT_PROD_API = "https://rasoios-xc88.onrender.com";
 
 /** Backend origin: uses VITE_API_URL when set, auto-connects Vercel deploys to Render, and stays same-origin locally. */
@@ -54,6 +63,10 @@ async function apiFetch<T>(path: string, opts: RequestInit = {}): Promise<T> {
 
   const resp = await fetch(getApiUrl(path), { ...opts, headers });
   const data = await resp.json().catch(() => ({}));
+  if (resp.status === 401 && token && !path.startsWith("/auth/")) {
+    handleUnauthorized();
+    throw new Error("Your session expired. Please sign in again.");
+  }
   if (!resp.ok) {
     throw new Error((data as { error?: string }).error || `Request failed (${resp.status})`);
   }
@@ -235,6 +248,11 @@ export async function streamGenieChat(message: string, handlers: StreamHandlers)
 
   if (!resp.ok || !resp.body) {
     clearTimeout(timeout);
+    if (resp.status === 401 && token) {
+      handleUnauthorized();
+      handlers.onError("Your session expired — please sign in again.");
+      return;
+    }
     const text = await resp.text().catch(() => "");
     handlers.onError(text || `Chat failed (${resp.status})`);
     return;

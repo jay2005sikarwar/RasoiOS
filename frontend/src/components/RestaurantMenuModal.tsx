@@ -70,6 +70,7 @@ export const RestaurantMenuModal: React.FC<{
   const [cuisine, setCuisine] = useState(initialCuisine);
   const [restaurants, setRestaurants] = useState<RestaurantItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [selectedRest, setSelectedRest] = useState<RestaurantItem | null>(initialRestaurant);
   const [dishes, setDishes] = useState<MenuDish[]>([]);
   const [loadingMenu, setLoadingMenu] = useState(Boolean(initialRestaurant));
@@ -78,12 +79,17 @@ export const RestaurantMenuModal: React.FC<{
 
   useEffect(() => {
     setLoading(true);
+    setLoadError("");
     const params: Record<string, string> = { city, limit: "30" };
     if (cuisine !== "All") params.cuisine = cuisine;
     if (query.trim()) params.query = query.trim();
     api
       .searchRestaurants(params)
       .then((res) => setRestaurants(res.restaurants))
+      .catch((err) => {
+        setRestaurants([]);
+        setLoadError((err as Error).message || "Could not load restaurants.");
+      })
       .finally(() => setLoading(false));
   }, [city, cuisine, query]);
 
@@ -219,6 +225,14 @@ export const RestaurantMenuModal: React.FC<{
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {loading ? (
                 <div className="col-span-full py-12 text-center text-xs text-zinc-500">Loading restaurants...</div>
+              ) : loadError ? (
+                <div className="col-span-full py-10">
+                  <div className="max-w-md mx-auto rounded-2xl border border-amber-200 bg-white p-6 text-center space-y-2.5 shadow-sm">
+                    <AlertCircle className="w-7 h-7 text-amber-600 mx-auto" />
+                    <p className="text-sm font-bold text-zinc-900">Could not load restaurants</p>
+                    <p className="text-xs text-zinc-500">{loadError}</p>
+                  </div>
+                </div>
               ) : restaurants.length === 0 ? (
                 <div className="col-span-full py-10">
                   <div className="max-w-md mx-auto rounded-2xl border border-rose-200 bg-white p-6 text-center space-y-2.5 shadow-sm">
