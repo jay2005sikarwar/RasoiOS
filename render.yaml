@@ -15,7 +15,9 @@ services:
       - key: DATABASE_PATH
         value: ./backend/data/twiggy.sqlite
       - key: ORDER_SIM_INTERVAL_MS
-        value: "8000"
+        value: "18000"
+      - key: ORDER_SIM_STAGE_SCALE
+        value: "1"
       - key: CONFIRMATION_TTL_SECONDS
         value: "600"
       - key: HIGH_VALUE_THRESHOLD_INR

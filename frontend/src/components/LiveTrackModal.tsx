@@ -13,6 +13,21 @@ import {
   X,
 } from "lucide-react";
 import type { OrderRecord } from "../lib/types";
+import { getApiUrl, getSavedToken } from "../lib/api";
+
+interface LiveTelemetry {
+  orderId: string;
+  status: OrderRecord["status"];
+  riderState: string;
+  headline: string;
+  progress: number;
+  distanceKm: number;
+  etaMinutes: number;
+  lat: number;
+  lng: number;
+  stageProgress: number;
+  stageRemainingSec: number;
+}
 
 function formatTime(iso?: string | null): string {
   if (!iso) return "";
@@ -81,29 +96,48 @@ export const LiveTrackModal: React.FC<{
   order: OrderRecord;
   onClose: () => void;
   onCancel?: (orderId: string) => void;
-}> = ({ order, onClose, onCancel }) => {
-  const base = getBaseProgress(order.status);
-  const [drift, setDrift] = useState(0);
+}> = ({ order: initialOrder, onClose, onCancel }) => {
+  const [liveOrder, setLiveOrder] = useState<OrderRecord>(initialOrder);
+  const [telemetry, setTelemetry] = useState<LiveTelemetry | null>(null);
 
-  // Smooth real-time bike movement while OUT_FOR_DELIVERY
   useEffect(() => {
-    if (order.status !== "OUT_FOR_DELIVERY") {
-      setDrift(0);
-      return;
-    }
-    const id = setInterval(() => {
-      setDrift((d) => (d >= 0.36 ? 0.36 : d + 0.025));
-    }, 650);
-    return () => clearInterval(id);
-  }, [order.status]);
+    setLiveOrder(initialOrder);
+  }, [initialOrder]);
 
-  const progress = Math.min(1, base + (order.status === "OUT_FOR_DELIVERY" ? drift : 0));
+  // Connect directly to real backend SSE stream for live kitchen updates & rider GPS telemetry
+  useEffect(() => {
+    const token = getSavedToken();
+    if (!token || initialOrder.status === "DELIVERED" || initialOrder.status === "CANCELLED") return;
+    const es = new EventSource(getApiUrl(`/orders/${encodeURIComponent(initialOrder.id)}/stream?token=${encodeURIComponent(token)}`));
+    es.addEventListener("order_update", (evt) => {
+      try {
+        setLiveOrder(JSON.parse((evt as MessageEvent).data) as OrderRecord);
+      } catch {
+        // ignore parse error
+      }
+    });
+    es.addEventListener("rider_telemetry", (evt) => {
+      try {
+        setTelemetry(JSON.parse((evt as MessageEvent).data) as LiveTelemetry);
+      } catch {
+        // ignore parse error
+      }
+    });
+    return () => es.close();
+  }, [initialOrder.id, initialOrder.status]);
+
+  const order = liveOrder;
+  const base = getBaseProgress(order.status);
+  const progress = telemetry ? Math.max(0, Math.min(1, telemetry.progress)) : base;
   const bike = pointAlongPolyline(ROUTE_POINTS, progress);
-  const distanceLeftKm = Math.max(0, ((1 - progress) * 3.8)).toFixed(1);
-  const minsLeft =
-    order.status === "DELIVERED"
+  const distanceLeftKm = telemetry
+    ? telemetry.distanceKm.toFixed(1)
+    : Math.max(0, (1 - progress) * 3.8).toFixed(1);
+  const minsLeft = telemetry
+    ? telemetry.etaMinutes
+    : order.status === "DELIVERED"
       ? 0
-      : Math.max(1, Math.round((1 - progress) * Math.max(8, order.estimatedEtaMinutes)));
+      : Math.max(1, Math.round((1 - progress) * Math.max(4, order.estimatedEtaMinutes)));
 
   const partnerInitials = (order.deliveryPartner || "RK")
     .split(" ")
@@ -118,7 +152,8 @@ export const LiveTrackModal: React.FC<{
   traveledPts[traveledPts.length - 1] = [bike.x, bike.y];
 
   const statusHeadline =
-    order.status === "PLACED"
+    telemetry?.headline ||
+    (order.status === "PLACED"
       ? "Order sent to restaurant"
       : order.status === "ACCEPTED"
         ? "Restaurant accepted your order"
@@ -128,7 +163,7 @@ export const LiveTrackModal: React.FC<{
             ? `${order.deliveryPartner || "Partner"} is on the way`
             : order.status === "DELIVERED"
               ? "Order delivered safely!"
-              : "Order cancelled";
+              : "Order cancelled");
 
   const canCancel = order.status === "PLACED" || order.status === "ACCEPTED" || order.status === "PREPARING";
 
@@ -273,8 +308,10 @@ export const LiveTrackModal: React.FC<{
                 </div>
               )}
             </div>
-            <div className="absolute bottom-2 right-2 rounded-md bg-white/85 px-2 py-0.5 text-[9px] font-semibold text-zinc-500 border border-zinc-200/70">
-              Simulated live GPS preview
+            <div className="absolute bottom-2 right-2 rounded-md bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-zinc-600 border border-zinc-200/70">
+              {telemetry
+                ? `Live telemetry · ${telemetry.lat.toFixed(4)}, ${telemetry.lng.toFixed(4)}`
+                : "Simulated live GPS preview"}
             </div>
           </div>
 

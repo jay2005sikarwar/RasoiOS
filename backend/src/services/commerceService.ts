@@ -1023,19 +1023,22 @@ export function cancelOrder(user: UserProfile, orderId: string, reason = "Cancel
 
 export function advanceOrderStatus(orderId: string): OrderRecord | null {
   const db = getDb();
-  const row = db.prepare("SELECT id, user_id, status FROM orders WHERE id = ?").get(orderId) as
-    | { id: string; user_id: string; status: OrderStatus }
+  const row = db
+    .prepare("SELECT id, user_id, status, restaurant_name, delivery_partner, delivery_otp FROM orders WHERE id = ?")
+    .get(orderId) as
+    | { id: string; user_id: string; status: OrderStatus; restaurant_name: string; delivery_partner: string; delivery_otp: string }
     | undefined;
   if (!row) return null;
   const idx = ORDER_LIFECYCLE.indexOf(row.status);
   if (idx === -1 || idx >= ORDER_LIFECYCLE.length - 1) return null;
   const nextStatus = ORDER_LIFECYCLE[idx + 1];
+  const partner = row.delivery_partner || "Delivery Partner";
   const notes: Record<OrderStatus, string> = {
-    PLACED: "Order placed.",
-    ACCEPTED: "Restaurant accepted your order and started prep.",
-    PREPARING: "Chef is preparing your dishes fresh.",
-    OUT_FOR_DELIVERY: "Delivery partner picked up your order and is on the way.",
-    DELIVERED: "Order delivered! Enjoy your meal.",
+    PLACED: "Order received — waiting for restaurant confirmation.",
+    ACCEPTED: `${row.restaurant_name} accepted your order. Assigning a rider now.`,
+    PREPARING: `Kitchen update: chef started preparing your dishes fresh (${partner} assigned).`,
+    OUT_FOR_DELIVERY: `Picked up! ${partner} left ${row.restaurant_name} and is on the way.`,
+    DELIVERED: `Delivered safely by ${partner}! Enjoy your meal.`,
     CANCELLED: "Order cancelled.",
   };
   const now = new Date().toISOString();
@@ -1059,6 +1062,62 @@ export function advanceOrderStatus(orderId: string): OrderRecord | null {
   // Build OrderRecord directly without needing full profile lookup
   const userRow = { id: row.user_id } as UserProfile;
   const updated = trackOrder(userRow, row.id);
+  emitOrderEvent(updated);
+  return updated;
+}
+
+/** Add a real-time intermediate kitchen/rider milestone note without jumping lifecycle status. */
+export function addOrderMilestone(orderId: string, note: string): OrderRecord | null {
+  const db = getDb();
+  const row = db.prepare("SELECT id, user_id, status FROM orders WHERE id = ?").get(orderId) as
+    | { id: string; user_id: string; status: OrderStatus }
+    | undefined;
+  if (!row || row.status === "DELIVERED" || row.status === "CANCELLED") return null;
+
+  const already = db
+    .prepare("SELECT 1 FROM order_events WHERE order_id = ? AND note = ? LIMIT 1")
+    .get(row.id, note);
+  if (already) return null;
+
+  const now = new Date().toISOString();
+  db.prepare("INSERT INTO order_events (order_id, status, note, timestamp) VALUES (?, ?, ?, ?)").run(
+    row.id,
+    row.status,
+    note,
+    now
+  );
+  const updated = trackOrder({ id: row.user_id } as UserProfile, row.id);
+  emitOrderEvent(updated);
+  return updated;
+}
+
+/** Owner-authenticated endpoint helper to push a live kitchen/rider update (or advance stage). */
+export function postOrderUpdate(
+  user: UserProfile,
+  orderId: string,
+  note: string,
+  advance = false
+): OrderRecord {
+  const order = trackOrder(user, orderId);
+  if (order.status === "DELIVERED" || order.status === "CANCELLED") {
+    throw new CommerceError(`Order ${order.id} is already ${order.status}.`, 409, "ORDER_CLOSED");
+  }
+  if (advance) {
+    const next = advanceOrderStatus(order.id);
+    if (next && note.trim()) {
+      addOrderMilestone(order.id, note.trim());
+    }
+    return trackOrder(user, order.id);
+  }
+  const db = getDb();
+  const now = new Date().toISOString();
+  db.prepare("INSERT INTO order_events (order_id, status, note, timestamp) VALUES (?, ?, ?, ?)").run(
+    order.id,
+    order.status,
+    note.trim(),
+    now
+  );
+  const updated = trackOrder(user, order.id);
   emitOrderEvent(updated);
   return updated;
 }

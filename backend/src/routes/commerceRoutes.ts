@@ -10,6 +10,7 @@ import {
   getUserFavorites,
   listUserOrders,
   placeOrder,
+  postOrderUpdate,
   previewOrder,
   searchRestaurants,
   setCartItemQuantity,
@@ -17,7 +18,12 @@ import {
   verifyOrderDelivery,
   viewCart,
 } from "../services/commerceService.js";
-import { subscribeOrder, subscribeUserOrders } from "../services/orderSimulator.js";
+import {
+  computeRiderTelemetry,
+  subscribeOrder,
+  subscribeOrderTelemetry,
+  subscribeUserOrders,
+} from "../services/orderSimulator.js";
 import { CITIES } from "../domain/types.js";
 
 export const commerceRouter = Router();
@@ -192,7 +198,33 @@ commerceRouter.get("/orders/:id", requireAuth, (req: AuthenticatedRequest, res) 
   }
 });
 
-// Live SSE stream for a single order (G3)
+commerceRouter.get("/orders/:id/live", requireAuth, (req: AuthenticatedRequest, res) => {
+  try {
+    const order = trackOrder(req.user!, req.params.id);
+    const telemetry = computeRiderTelemetry(order);
+    res.json({ order, telemetry });
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+commerceRouter.post("/orders/:id/events", requireAuth, (req: AuthenticatedRequest, res) => {
+  const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 240) : "";
+  const advance = Boolean(req.body?.advance);
+  if (!note && !advance) {
+    res.status(400).json({ error: "Provide a status note or set advance: true." });
+    return;
+  }
+  try {
+    const order = postOrderUpdate(req.user!, req.params.id, note, advance);
+    const telemetry = computeRiderTelemetry(order);
+    res.json({ order, telemetry });
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+// Live SSE stream for a single order (G3: pushes real-time order updates + rider GPS telemetry)
 commerceRouter.get("/orders/:id/stream", requireAuth, (req: AuthenticatedRequest, res) => {
   try {
     const initial = trackOrder(req.user!, req.params.id);
@@ -202,12 +234,18 @@ commerceRouter.get("/orders/:id/stream", requireAuth, (req: AuthenticatedRequest
     res.flushHeaders?.();
 
     res.write(`event: order_update\ndata: ${JSON.stringify(initial)}\n\n`);
+    res.write(`event: rider_telemetry\ndata: ${JSON.stringify(computeRiderTelemetry(initial))}\n\n`);
 
     const unsub = subscribeOrder(initial.id, (order) => {
       res.write(`event: order_update\ndata: ${JSON.stringify(order)}\n\n`);
+      res.write(`event: rider_telemetry\ndata: ${JSON.stringify(computeRiderTelemetry(order))}\n\n`);
       if (order.status === "DELIVERED" || order.status === "CANCELLED") {
         setTimeout(() => res.end(), 250);
       }
+    });
+
+    const unsubTel = subscribeOrderTelemetry(initial.id, (telemetry) => {
+      res.write(`event: rider_telemetry\ndata: ${JSON.stringify(telemetry)}\n\n`);
     });
 
     const keepAlive = setInterval(() => {
@@ -217,6 +255,7 @@ commerceRouter.get("/orders/:id/stream", requireAuth, (req: AuthenticatedRequest
     req.on("close", () => {
       clearInterval(keepAlive);
       unsub();
+      unsubTel();
     });
   } catch (err) {
     handleError(res, err);
