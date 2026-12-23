@@ -2,7 +2,10 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   BadgePercent,
+  CheckCircle2,
+  ChevronDown,
   Flame,
   MapPin,
   Mic,
@@ -11,6 +14,7 @@ import {
   RotateCcw,
   Search,
   Send,
+  ShieldCheck,
   ShoppingBag,
   Store,
   Truck,
@@ -600,13 +604,15 @@ export default function App() {
             >
               RasoiOS
             </button>
-            <label className="flex items-center gap-1 text-xs font-semibold text-zinc-600 cursor-pointer hover:text-[#E23744]">
+            <div className="relative inline-flex items-center gap-1 text-xs font-semibold text-zinc-600 hover:text-[#E23744] transition-colors">
               <MapPin className="w-3.5 h-3.5 text-[#E23744] shrink-0" />
+              <span>{user.city}</span>
+              <ChevronDown className="w-3 h-3 opacity-70 shrink-0" />
               <select
                 value={user.city}
                 onChange={(e) => void handleSwitchCity(e.target.value)}
                 aria-label="Switch delivery city"
-                className="bg-transparent text-xs font-semibold text-zinc-700 focus:outline-none cursor-pointer pr-1"
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
               >
                 {CITIES.map((c) => (
                   <option key={c} value={c}>
@@ -614,7 +620,7 @@ export default function App() {
                   </option>
                 ))}
               </select>
-            </label>
+            </div>
           </div>
         </div>
 
@@ -852,63 +858,146 @@ export default function App() {
             {messages.length === 0 ? (
               <div>
                 <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-10">
-                {/* Clean Editorial Food Hero Banner */}
-                <div className="relative rounded-3xl overflow-hidden min-h-[300px] sm:min-h-[330px] flex items-center bg-zinc-900">
+                {/* Editorial Food Hero Banner */}
+                <div className="relative rounded-[28px] overflow-hidden min-h-[340px] sm:min-h-[390px] flex items-center bg-[#14110F] shadow-[0_24px_60px_-24px_rgba(17,17,19,0.42)] border border-black/10">
                   <img
                     src="/bhojan-hero.jpg"
                     alt="Fresh Indian food spread"
-                    className="absolute inset-0 w-full h-full object-cover object-right select-none pointer-events-none"
+                    className="absolute inset-0 w-full h-full object-cover object-right scale-[1.02] select-none pointer-events-none"
                   />
                   <div
                     className="absolute inset-0 pointer-events-none"
                     style={{
                       background:
-                        "linear-gradient(90deg, rgba(17,17,19,0.90) 0%, rgba(17,17,19,0.70) 46%, rgba(17,17,19,0.08) 100%)",
+                        "linear-gradient(96deg, rgba(16,13,11,0.95) 0%, rgba(16,13,11,0.82) 42%, rgba(16,13,11,0.28) 72%, rgba(16,13,11,0.14) 100%)",
                     }}
                   />
-                  <div className="relative z-10 p-8 sm:p-12 max-w-2xl space-y-5">
-                    <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold tracking-wide text-zinc-200">
-                      <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                      {user.city} · {topRestaurants.length} top restaurants open
-                    </span>
-                    <h1 className="font-display text-4xl sm:text-5xl lg:text-[52px] font-extrabold text-white tracking-tight leading-[1.08]">
-                      Order fresh food,
-                      <br />
-                      delivered fast.
-                    </h1>
-                    <p className="text-base sm:text-lg text-zinc-200/95 leading-relaxed max-w-lg">
-                      Personalized for your <span className="text-white font-semibold capitalize">{user.diet}</span>
-                      {user.allergens.length > 0 ? ` · No ${user.allergens.join(", ")}` : ""} preferences.
-                    </p>
-                    <div className="flex flex-wrap items-center gap-3 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => openCatalog()}
-                        className="px-6 py-3 rounded-xl bg-[#E23744] hover:bg-[#c82d39] text-white text-sm sm:text-base font-bold transition-colors cursor-pointer"
-                      >
-                        Browse Restaurants
-                      </button>
+                  <div
+                    className="absolute inset-0 pointer-events-none"
+                    style={{
+                      background:
+                        "radial-gradient(600px circle at 12% 20%, rgba(226,55,68,0.18), transparent 60%)",
+                    }}
+                  />
+
+                  <div className="relative z-10 w-full p-7 sm:p-11 lg:p-12 flex flex-col lg:flex-row lg:items-end justify-between gap-8">
+                    <div className="max-w-xl space-y-5">
+                      <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 text-xs sm:text-sm font-semibold tracking-wide text-zinc-100">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-subtle-pulse" />
+                        {user.city} · {topRestaurants.length} kitchens open right now
+                      </span>
+
+                      <h1 className="font-display text-4xl sm:text-5xl lg:text-[56px] font-extrabold text-white tracking-[-0.03em] leading-[1.04]">
+                        Fresh food,
+                        <br />
+                        <span className="text-amber-200">checked</span> for you.
+                      </h1>
+
+                      <p className="text-base sm:text-lg text-zinc-200/90 leading-relaxed max-w-md">
+                        Every dish verified for your{" "}
+                        <span className="text-white font-semibold capitalize">{user.diet}</span>
+                        {user.allergens.length > 0 ? ` · No ${user.allergens.join(", ")}` : ""} profile before it reaches your cart.
+                      </p>
+
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => openCatalog()}
+                          className="group inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-[#E23744] hover:bg-[#cc2f3b] text-white text-sm sm:text-base font-bold shadow-[0_12px_28px_-10px_rgba(226,55,68,0.75)] transition-all hover:-translate-y-0.5 cursor-pointer"
+                        >
+                          <span>Browse Restaurants</span>
+                          <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2 border-t border-white/12 text-xs sm:text-sm text-zinc-300">
+                        <div>
+                          <span className="font-display font-extrabold text-white text-base mr-1.5">120+</span>
+                          Verified kitchens
+                        </div>
+                        <div className="hidden sm:block h-3.5 w-px bg-white/20" />
+                        <div>
+                          <span className="font-display font-extrabold text-white text-base mr-1.5">~25m</span>
+                          Avg delivery
+                        </div>
+                        <div className="hidden sm:block h-3.5 w-px bg-white/20" />
+                        <div>
+                          <span className="font-display font-extrabold text-white text-base mr-1.5">6</span>
+                          Indian cities
+                        </div>
+                      </div>
                     </div>
+
+                    {/* Crisp Floating Active Protection Card */}
+                    <button
+                      type="button"
+                      onClick={() => setShowProfile(true)}
+                      className="hidden lg:flex flex-col gap-3 w-[250px] shrink-0 text-left rounded-2xl bg-zinc-950/65 hover:bg-zinc-950/78 backdrop-blur-md border border-white/15 p-4 shadow-2xl transition-all hover:-translate-y-0.5 cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                          <ShieldCheck className="w-4 h-4" />
+                          Safety Active
+                        </span>
+                        <span className="text-[11px] font-semibold text-zinc-300 underline underline-offset-2">
+                          Edit
+                        </span>
+                      </div>
+                      <div className="space-y-2 text-xs">
+                        <div className="flex items-center justify-between py-1 border-b border-white/10">
+                          <span className="text-zinc-400">Diet</span>
+                          <span className="font-bold text-white capitalize">{user.diet}</span>
+                        </div>
+                        <div className="flex items-center justify-between py-1 border-b border-white/10">
+                          <span className="text-zinc-400">Blocked</span>
+                          <span className="font-bold text-white truncate max-w-[130px] capitalize">
+                            {user.allergens.length > 0 ? user.allergens.join(", ") : "None"}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between py-1">
+                          <span className="text-zinc-400">Budget</span>
+                          <span className="font-bold text-amber-200">₹{user.budget}</span>
+                        </div>
+                      </div>
+                    </button>
                   </div>
                 </div>
 
-                {/* Unique Main-Page Genie Quick-Order Card (Featured Main Action!) */}
-                <section className="rounded-3xl bg-gradient-to-br from-[#0D3B22] via-[#114A2B] to-[#0B2D1A] text-white p-6 sm:p-8 shadow-md border border-emerald-900/50">
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-                    <div className="lg:col-span-6 space-y-3">
-                      <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-300">
+                {/* Elevated Signature Deep-Emerald Genie Quick-Order Card */}
+                <section className="relative rounded-[28px] overflow-hidden bg-gradient-to-br from-[#082B18] via-[#0E4025] to-[#072314] text-white p-7 sm:p-9 shadow-[0_22px_50px_-24px_rgba(13,59,34,0.65)] border border-emerald-700/35">
+                  <div
+                    className="absolute inset-0 pointer-events-none"
+                    style={{
+                      background:
+                        "radial-gradient(520px circle at 85% 20%, rgba(52,211,153,0.16), transparent 55%), radial-gradient(400px circle at 8% 95%, rgba(251,191,36,0.10), transparent 55%)",
+                    }}
+                  />
+                  <img
+                    src="/img/thali.jpg"
+                    alt=""
+                    aria-hidden="true"
+                    className="hidden md:block absolute -right-10 -bottom-14 w-72 h-72 object-cover rounded-full opacity-[0.14] pointer-events-none select-none ring-1 ring-white/20"
+                  />
+
+                  <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-7 items-center">
+                    <div className="lg:col-span-6 space-y-4">
+                      <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-400/12 border border-emerald-300/25 text-xs font-bold uppercase tracking-wider text-emerald-200">
                         <span className="w-2 h-2 rounded-full bg-emerald-400" />
                         Genie · Ordering in {user.city}
                       </span>
-                      <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight">
-                        Tell us what you crave in {user.city}.
+
+                      <h2 className="font-display text-3xl sm:text-[34px] font-extrabold tracking-[-0.02em] leading-[1.12]">
+                        What are you craving
+                        <br className="hidden sm:block" /> in {user.city}?
                       </h2>
-                      <p className="text-sm sm:text-base text-emerald-100/90 leading-relaxed max-w-lg">
-                        Type in English or Hinglish. We check every dish against your{" "}
+
+                      <p className="text-sm sm:text-[15px] text-emerald-100/85 leading-relaxed max-w-lg">
+                        Type in English or Hinglish. We verify every dish against your{" "}
                         <span className="font-semibold text-white capitalize">{user.diet}</span>
-                        {user.allergens.length > 0 ? ` · No ${user.allergens.join(", ")}` : ""} profile and show your live bill before ordering.
+                        {user.allergens.length > 0 ? ` · No ${user.allergens.join(", ")}` : ""} profile and confirm your bill first.
                       </p>
-                      <div className="flex flex-wrap gap-2 pt-1">
+
+                      <div className="flex flex-wrap gap-2 pt-0.5">
                         {[
                           `Spicy veg under ₹300 in ${user.city}`,
                           `Best rated in ${user.city}`,
@@ -919,7 +1008,7 @@ export default function App() {
                             key={chip}
                             type="button"
                             onClick={() => void sendMessage(chip)}
-                            className="px-3 py-1.5 rounded-full bg-white/12 hover:bg-white/22 border border-white/20 text-xs font-semibold text-white transition-colors cursor-pointer"
+                            className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/18 text-xs font-semibold text-white transition-all hover:-translate-y-0.5 cursor-pointer"
                           >
                             {chip}
                           </button>
@@ -927,13 +1016,13 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="lg:col-span-6 space-y-3">
+                    <div className="lg:col-span-6 space-y-3.5">
                       <form
                         onSubmit={(e) => {
                           e.preventDefault();
                           void sendMessage();
                         }}
-                        className="rounded-2xl bg-white p-2 flex items-center gap-2 shadow-xl"
+                        className="rounded-2xl bg-white p-2 flex items-center gap-2 shadow-[0_20px_45px_-16px_rgba(0,0,0,0.45)] ring-1 ring-white/40 focus-within:ring-4 focus-within:ring-emerald-300/30 transition-all"
                       >
                         <button
                           type="button"
@@ -942,7 +1031,7 @@ export default function App() {
                           className={`p-2.5 rounded-xl transition-colors cursor-pointer shrink-0 ${
                             listening
                               ? "bg-rose-50 text-[#E23744] animate-subtle-pulse"
-                              : "bg-zinc-100 text-zinc-600 hover:text-zinc-900"
+                              : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 hover:text-zinc-950"
                           }`}
                         >
                           {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
@@ -951,26 +1040,41 @@ export default function App() {
                           type="text"
                           value={input}
                           onChange={(e) => setInput(e.target.value)}
-                          placeholder={`Ask Genie in ${user.city}… e.g. "paneer thali under ₹400"`}
-                          className="flex-1 min-w-0 px-2 py-2 text-sm text-zinc-900 placeholder-zinc-500 focus:outline-none"
+                          placeholder='Try "spicy veg under ₹300" or "dosa"'
+                          className="flex-1 min-w-0 px-2 py-2.5 text-sm sm:text-[15px] text-zinc-900 placeholder-zinc-400 focus:outline-none"
                         />
                         <button
                           type="submit"
                           disabled={streaming || !input.trim()}
-                          className="px-4 py-2.5 rounded-xl bg-[#E23744] hover:bg-[#c82d39] text-white text-sm font-bold disabled:opacity-45 flex items-center gap-1.5 cursor-pointer shrink-0"
+                          className="px-5 py-2.5 rounded-xl bg-[#E23744] hover:bg-[#cc2f3b] text-white text-sm font-bold disabled:opacity-45 flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer shrink-0"
                         >
                           <Send className="w-4 h-4" />
                           <span>Ask</span>
                         </button>
                       </form>
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-100/80 px-1">
-                        <span>Live cart · Approval before checkout · 4-digit drop PIN</span>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-100/85 px-1">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                          <span className="inline-flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                            Live cart sync
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                            Approval first
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                            Drop PIN
+                          </span>
+                        </div>
                         <button
                           type="button"
                           onClick={() => navigateTo("genie")}
-                          className="font-bold text-white underline underline-offset-4 hover:text-emerald-200 cursor-pointer"
+                          className="inline-flex items-center gap-1 font-bold text-white hover:text-emerald-200 underline underline-offset-4 cursor-pointer"
                         >
-                          Open full assistant →
+                          <span>Open full assistant</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
