@@ -118,11 +118,11 @@ export function getDishImage(dishName: string, cuisine?: string, dishId?: string
   if (/\bdal makhani\b/.test(key)) return "/img/dishes/dal-makhani.jpg";
   if (/\bjeera rice\b/.test(key)) return "/img/dishes/jeera-rice.jpg";
   if (/\brasmalai\b/.test(key)) return "/img/dishes/rasmalai.jpg";
-  if (/\bbrownie\b/.test(key)) return "/img/dishes/brownie.jpg";
+  if (/\bbrownie\b|\bpastry\b|\btruffle\b|\bcake\b/.test(key)) return "/img/dishes/brownie.jpg";
   if (/\bcustard\b/.test(key)) return "/img/dishes/fruit-custard.jpg";
   if (/\bchikki\b/.test(key)) return "/img/dishes/peanut-chikki.jpg";
-  if (/\bgulab jamun\b/.test(key)) return "/img/desserts.jpg";
-  if (/\bpeda\b|\bmilk cake\b|\bkaju\b|\bbarfi\b|\brasgulla\b|\bmithai\b/.test(key)) return "/img/dishes/rasmalai.jpg";
+  if (/\bgulab jamun\b|\bhalwa\b/.test(key)) return "/img/desserts.jpg";
+  if (/\bkulfi\b|\bpeda\b|\bmilk cake\b|\bkaju\b|\bbarfi\b|\brasgulla\b|\bmithai\b/.test(key)) return "/img/dishes/rasmalai.jpg";
   if (/\bkathi\b|\broll\b/.test(key)) return "/img/dishes/kathi-roll.jpg";
   if (/\bchilli paneer\b/.test(key)) return "/img/dishes/chilli-paneer.jpg";
   if (/\bchilli potato\b|\bfries\b/.test(key)) return "/img/street-food.jpg";
@@ -182,6 +182,9 @@ export function getRestaurantImage(
   cardIndex?: number
 ): string {
   const normName = (restaurantName || "").trim().toLowerCase();
+  if (normName.includes("madras creamery")) return "/img/restaurants/pexels-11.jpg";
+  if (normName.includes("deccan mithai")) return "/img/restaurants/pexels-07.jpg";
+  if (normName.includes("bandra sugar")) return "/img/restaurants/pexels-09.jpg";
   const pool = RESTAURANT_INTERIOR_POOL;
   if (typeof cardIndex === "number") {
     const seedOffset = restaurantId ? numericHash(restaurantId) % 3 : 0;

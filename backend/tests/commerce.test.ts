@@ -25,12 +25,16 @@ test.after(() => {
   closeDb();
 });
 
-test("dataset seeds exact 120 restaurants and 3000 dishes with original IDs", () => {
+test("dataset seeds exact 120 core restaurants/3000 dishes plus 3 dedicated dessert shops", () => {
   const db = getDb();
-  const rCount = (db.prepare("SELECT COUNT(*) as c FROM restaurants").get() as { c: number }).c;
-  const dCount = (db.prepare("SELECT COUNT(*) as c FROM dishes").get() as { c: number }).c;
-  assert.equal(rCount, 120);
-  assert.equal(dCount, 3000);
+  const coreR = (db.prepare("SELECT COUNT(*) as c FROM restaurants WHERE id NOT LIKE 'R_DES_%'").get() as { c: number }).c;
+  const coreD = (db.prepare("SELECT COUNT(*) as c FROM dishes WHERE id NOT LIKE 'D_DES_%'").get() as { c: number }).c;
+  const desR = (db.prepare("SELECT COUNT(*) as c FROM restaurants WHERE id LIKE 'R_DES_%'").get() as { c: number }).c;
+  const desD = (db.prepare("SELECT COUNT(*) as c FROM dishes WHERE id LIKE 'D_DES_%'").get() as { c: number }).c;
+  assert.equal(coreR, 120);
+  assert.equal(coreD, 3000);
+  assert.equal(desR, 3);
+  assert.equal(desD, 24);
   const r001 = db.prepare("SELECT id FROM restaurants WHERE id = 'R001'").get() as { id: string } | undefined;
   const d0001 = db.prepare("SELECT id FROM dishes WHERE id = 'D0001'").get() as { id: string } | undefined;
   assert.equal(r001?.id, "R001");

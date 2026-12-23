@@ -68,6 +68,7 @@ export const RestaurantMenuModal: React.FC<{
   const [city, setCity] = useState(initialCity || user.city);
   const [query, setQuery] = useState(initialQuery);
   const [cuisine, setCuisine] = useState(initialCuisine);
+  const [sortBy, setSortBy] = useState<"rating" | "eta" | "price">("rating");
   const [restaurants, setRestaurants] = useState<RestaurantItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -125,6 +126,14 @@ export const RestaurantMenuModal: React.FC<{
       return true;
     });
   }, [uniqueDishes, menuQuery, safeOnly]);
+
+  const sortedRestaurants = useMemo(() => {
+    const copy = [...restaurants];
+    if (sortBy === "eta") copy.sort((a, b) => a.estimated_eta_minutes - b.estimated_eta_minutes);
+    else if (sortBy === "price") copy.sort((a, b) => (a.min_dish_price ?? 999) - (b.min_dish_price ?? 999));
+    else copy.sort((a, b) => b.rating - a.rating);
+    return copy;
+  }, [restaurants, sortBy]);
 
   const safeCount = useMemo(() => uniqueDishes.filter((d) => d.safe_for_user).length, [uniqueDishes]);
 
@@ -190,6 +199,16 @@ export const RestaurantMenuModal: React.FC<{
                   )}
                 </div>
                 <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as "rating" | "eta" | "price")}
+                  aria-label="Sort restaurants"
+                  className="hidden sm:block rounded-xl border border-zinc-200 bg-white px-3 py-2.5 text-xs font-semibold text-zinc-700 focus:outline-none focus:border-[#E23744] cursor-pointer shrink-0"
+                >
+                  <option value="rating">Top rated</option>
+                  <option value="eta">Fastest</option>
+                  <option value="price">Low to high</option>
+                </select>
+                <select
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
                   aria-label="Select city"
@@ -238,10 +257,18 @@ export const RestaurantMenuModal: React.FC<{
                   <div className="max-w-md mx-auto rounded-2xl border border-rose-200 bg-white p-6 text-center space-y-2.5 shadow-sm">
                     <AlertCircle className="w-7 h-7 text-[#E23744] mx-auto" />
                     <p className="text-sm font-bold text-zinc-900">
-                      {query.trim() ? `"${query.trim()}" is not available` : "No restaurants found"}
+                      {query.trim()
+                        ? `"${query.trim()}" is not available`
+                        : cuisine !== "All"
+                          ? `No ${cuisine} spots open right now`
+                          : "No restaurants found"}
                     </p>
                     <p className="text-xs text-zinc-500">
-                      We couldn't find any open restaurant serving "{query.trim()}" in {city}.
+                      {query.trim()
+                        ? `We couldn't find any open restaurant serving "${query.trim()}" in ${city}.`
+                        : cuisine !== "All"
+                          ? `Try another cuisine or switch cities to browse more kitchens.`
+                          : `Try switching cities or clearing your filters.`}
                     </p>
                     <button
                       type="button"
@@ -256,7 +283,7 @@ export const RestaurantMenuModal: React.FC<{
                   </div>
                 </div>
               ) : (
-                restaurants.map((r, idx) => (
+                sortedRestaurants.map((r, idx) => (
                   <button
                     key={r.id}
                     type="button"
@@ -394,6 +421,11 @@ export const RestaurantMenuModal: React.FC<{
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <VegBadge type={d.veg_type} />
+                        {d.rating >= 4.8 && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                            Bestseller
+                          </span>
+                        )}
                         {d.safe_for_user ? (
                           <SafeChip />
                         ) : (

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { config } from "../config.js";
 import { getDb, closeDb } from "./index.js";
 import { CITY_CENTERS } from "../domain/types.js";
+import { DESSERT_DISHES, DESSERT_RESTAURANTS } from "./dessertSeed.js";
 
 interface RawRestaurant {
   id: string;
@@ -39,12 +40,62 @@ export function hashPassword(password: string, salt?: string): { hash: string; s
   return { hash, salt: actualSalt };
 }
 
+export function seedExtraDessertShops(db: ReturnType<typeof getDb> = getDb()): void {
+  const upsertR = db.prepare(`
+    INSERT INTO restaurants (id, name, city, cuisine, description, lat, lng, rating, open_hours, is_open, price_band)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name,
+      city = excluded.city,
+      cuisine = excluded.cuisine,
+      description = excluded.description,
+      lat = excluded.lat,
+      lng = excluded.lng,
+      rating = excluded.rating,
+      open_hours = excluded.open_hours,
+      is_open = excluded.is_open,
+      price_band = excluded.price_band
+  `);
+  const upsertD = db.prepare(`
+    INSERT INTO dishes (id, restaurant_id, name, veg_type, jain_friendly, spice_level, allergens_json, price, prep_minutes, rating)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      restaurant_id = excluded.restaurant_id,
+      name = excluded.name,
+      veg_type = excluded.veg_type,
+      jain_friendly = excluded.jain_friendly,
+      spice_level = excluded.spice_level,
+      allergens_json = excluded.allergens_json,
+      price = excluded.price,
+      prep_minutes = excluded.prep_minutes,
+      rating = excluded.rating
+  `);
+  db.exec("BEGIN");
+  try {
+    for (const r of DESSERT_RESTAURANTS) {
+      upsertR.run(r.id, r.name, r.city, r.cuisine, r.description, r.lat, r.lng, r.rating, r.open_hours, r.is_open ? 1 : 0, r.price_band);
+    }
+    for (const d of DESSERT_DISHES) {
+      upsertD.run(d.id, d.restaurant_id, d.name, d.veg_type, d.jain_friendly ? 1 : 0, d.spice_level, JSON.stringify(d.allergens), d.price, d.prep_minutes, d.rating);
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
 export function seedCatalogIfNeeded(force = false): { restaurants: number; dishes: number; seeded: boolean } {
   const db = getDb();
   const existing = db.prepare("SELECT COUNT(*) as c FROM restaurants").get() as { c: number };
   if (existing.c >= 120 && !force) {
+    const extraCount = (db.prepare("SELECT COUNT(*) as c FROM restaurants WHERE id LIKE 'R_DES_%'").get() as { c: number }).c;
+    if (extraCount < DESSERT_RESTAURANTS.length) {
+      seedExtraDessertShops(db);
+    }
+    const rCount = (db.prepare("SELECT COUNT(*) as c FROM restaurants").get() as { c: number }).c;
     const dCount = (db.prepare("SELECT COUNT(*) as c FROM dishes").get() as { c: number }).c;
-    return { restaurants: existing.c, dishes: dCount, seeded: false };
+    return { restaurants: rCount, dishes: dCount, seeded: extraCount < DESSERT_RESTAURANTS.length };
   }
 
   const restaurantsPath = path.join(config.dataDir, "restaurants.json");
@@ -121,7 +172,10 @@ export function seedCatalogIfNeeded(force = false): { restaurants: number; dishe
     throw err;
   }
 
-  return { restaurants: restaurants.length, dishes: dishes.length, seeded: true };
+  seedExtraDessertShops(db);
+  const totalR = (db.prepare("SELECT COUNT(*) as c FROM restaurants").get() as { c: number }).c;
+  const totalD = (db.prepare("SELECT COUNT(*) as c FROM dishes").get() as { c: number }).c;
+  return { restaurants: totalR, dishes: totalD, seeded: true };
 }
 
 function seedDemoUsers(db: ReturnType<typeof getDb>): void {
