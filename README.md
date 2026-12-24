@@ -1,6 +1,6 @@
 # RasoiOS — The World's First MCP-Powered AI Food Commerce Layer
 
-Order food from **Claude Desktop**, **Cursor**, **MCP Inspector**, or **RasoiOS's dedicated Genie web workspace** — backed by a per-user authenticated Commerce API, a remote Streamable HTTP MCP server (`/mcp`), and **code-enforced safety guardrails** across **120 restaurants and 3,000 dishes in 6 Indian cities** (Bengaluru, Mumbai, Delhi, Hyderabad, Pune & Chennai).
+Order food from **Claude Desktop**, **Cursor**, **MCP Inspector**, or **RasoiOS's dedicated Genie web workspace** — backed by a per-user authenticated Commerce API, a remote Streamable HTTP MCP server (`/mcp`), and **code-enforced safety guardrails** across **123 restaurants and 3,024 dishes in 6 Indian cities** (Bengaluru, Mumbai, Delhi, Hyderabad, Pune & Chennai — including all 120 core dataset listings / 3,000 dishes plus 3 dedicated pure-Desserts shops / 24 dishes).
 
 ## Live Deployment
 - **Frontend (Vercel):** https://rasoi-os-psi.vercel.app
@@ -139,7 +139,7 @@ Latest run of `npm run eval` (live **Gemini** engine, all **40/40** sample inten
 
 ```bash
 npm install
-npm run seed      # Seeds 120 dataset restaurants / 3,000 dishes + 3 demo users
+npm run seed      # Seeds 120 core restaurants / 3,000 dishes + 3 dedicated Desserts shops / 24 dishes + 3 demo users
 npm run build     # Builds frontend/dist & backend/dist
 npm start         # Serves API + /mcp + Web UI on http://localhost:3000
 ```
@@ -148,6 +148,14 @@ Demo accounts (password: `Password123!`):
 - `aarav@twiggy.demo` — Bengaluru · `veg` · `no peanut`
 - `meera@twiggy.demo` — Mumbai · `jain` · `no gluten`
 - `rohan@twiggy.demo` — Chennai · `nonveg` · `no shellfish`
+
+---
+
+## Recent Updates
+- **Dedicated Desserts Shops**: Added `Madras Creamery & Sweets` (`R_DES_CHN`, Chennai), `Deccan Mithai & Bakehouse` (`R_DES_HYD`, Hyderabad), and `Bandra Sugar & Tart` (`R_DES_MUM`, Mumbai) — 8 authentic desserts each with full allergen & diet checks while keeping all original `R001`–`R120` / `D0001`–`D3000` IDs untouched.
+- **Menu Explorer Polish**: Added `Top rated` / `Fastest` / `Low to high` sorting, `Bestseller` tags (`≥ 4.8★`), deduplicated dish cards, and cleaner empty-state messaging.
+- **Real-Time Tracking Engine**: Realistic stage-based simulator (`18s → 25s → 60s → 75s`) with intermediate kitchen/rider milestones, live GPS telemetry (`GET /api/orders/:id/live`, `POST /api/orders/:id/events`), and dual SSE stream (`order_update` + `rider_telemetry`).
+- **Live Editorial UI & Auto Session Recovery**: Upgraded hero banner, deep-emerald Genie card, snug header city selector, and automatic `401` expired-session recovery.
 
 ---
 
