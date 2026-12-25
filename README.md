@@ -181,3 +181,6 @@ backend/                   Node.js 22 + Express + node:sqlite + Official MCP SDK
   tests/                   guardrails, commerce & live MCP client tests (13/13 passing)
   evals/                   Reproducible 40-intent end-to-end eval script
 ```
+
+
+.
