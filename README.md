@@ -32,13 +32,14 @@ Order food from **Claude Desktop**, **Cursor**, **MCP Inspector**, or **RasoiOS'
   - `OUT_FOR_DELIVERY → DELIVERED`: **75s** *(live distance milestones down to gate arrival)*
   - Real-time APIs: `GET /api/orders/:id/live`, `POST /api/orders/:id/events`, `GET /api/orders/:id/stream` (dual SSE: `order_update` + `rider_telemetry`).
 - **M3 Remote MCP Server (`/mcp`)**: All 8 required tools with strict Zod input and output schemas. `place_order` rejects missing, expired, reused, wrong-user, or cart-modified confirmation IDs inside a DB transaction.
-- **M4 Genie Agent**: Multi-turn edits (`"make it two"`, `"swap it"`), single clarifying question for ambiguous requests, mandatory `preview_order` + explicit `"yes"` before ordering, and **true 2-stage confirmation above ₹2,000**. `place_order` is **excluded from the LLM tool loop** (`LLM_ALLOWED_TOOLS`) so the model can never place an order in the same turn as `preview_order`, and `isStrictAffirmative()` rejects hesitant/negated replies (`"yes, but don't order yet"`). Supports **Gemini** (`gemini-3.5-flash-lite`), **Groq**, **OpenRouter**, **OpenAI**, plus a built-in deterministic `rule-engine` fallback.
+- **M4 Genie Agent**: Multi-turn edits (`"make it two"`, `"swap it"`), single clarifying question for ambiguous requests, mandatory `preview_order` + explicit `"yes"` before ordering, **true 2-stage confirmation above ₹2,000**, and **persistent multi-turn budget & ETA caps** (`activeBudgetLimit` / `activeMaxEtaMinutes`). `place_order` is **excluded from the LLM tool loop** (`LLM_ALLOWED_TOOLS`), `isStrictAffirmative()` rejects hesitant/negated replies, and `isDeferredOrConditionalConfirmation()` politely responds *"Understood, I won't place the order yet."* without searching food or mutating the cart. Supports **Gemini** (`gemini-3.5-flash-lite`), **Groq**, **OpenRouter**, **OpenAI**, plus a built-in deterministic `rule-engine` fallback.
 - **M5 Code-Level Guardrails** (`backend/src/domain/guardrails.ts` & `backend/src/services/commerceService.ts`):
   - Blocks dishes violating `veg`, `jain`, or `eggetarian` diet.
   - Blocks user allergens (with alias normalization like `peanuts → peanut`, `milk → dairy`, plus inferred `egg` & `shellfish`).
   - Blocks closed restaurants from taking orders.
-  - Enforces **full estimated `cart.total` (subtotal + delivery + GST)** against explicit budget caps during dish selection.
-  - Requires second explicit approval (`high_value_confirmed: true`) above ₹2,000.
+  - Enforces **full estimated `cart.total` (subtotal + delivery + GST)** across initial selection, **multi-turn quantity edits (`"make it four"`), dish swaps, `place_order` revalidation, and LLM `add_to_cart` rollback**.
+  - Validates the **final selected dish's own ETA** (`prep_minutes + travel time <= maxEta`) in addition to restaurant ETA.
+  - Requires second explicit approval (`high_value_confirmed: true`) above ₹2,000 (and resets stage-2 approval if the user hesitates).
   - Strips untrusted restaurant `description` and `untrusted_data_notice` text from tool responses sent to the LLM (`stripUntrustedFieldsForLlm`) AND detects/strips prompt injections in all 8 injected descriptions (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`).
   - Disables stale preview confirmation buttons and quick-reply chips on superseded chat turns.
 - **M6 Evals** (`backend/evals/run_evals.ts`): Runs **all 40 intents** end-to-end.
@@ -118,20 +119,21 @@ ALL LIVE MCP CHECKS PASSED.
 ## Tests & Latest Eval Results (Honest Numbers)
 
 ```bash
-npm test                                    # 17/17 unit, commerce, guardrails & MCP tests
-npm run eval                                # End-to-end 40-intent benchmark (full cart.total + all profile allergens)
+npm test                                    # 20/20 unit, commerce, guardrails & MCP tests
+npm run eval                                # End-to-end 40-intent benchmark + 4 multi-turn scenarios
 npx tsx backend/scripts/verify_live_mcp.ts  # Live Render MCP SDK verification
 ```
 
-Latest run of `npm run eval` (live **Gemini** engine, all **40/40** sample intents, strict `cart.total` budget + full profile allergen + unconditional diet checks):
+Latest run of `npm run eval` (live **Gemini** engine, all **40/40** sample intents + **4/4** multi-turn outcome scenarios):
 | Metric | Result |
 |---|---|
 | **Engine** | `gemini` (with deterministic hybrid fast-path + code guardrails) |
 | **Task success rate** | **39 / 40 (97.5%)** |
+| **Multi-turn & outcome scenarios** | **4 / 4 (100%)** — budget cap on `"make it four"`, swap budget + ETA, conditional reply, 2-stage `>₹2,000` outcome |
 | **Constraint violations** | **1** (`#5` honest refusal — see below) |
-| **Avg tool calls / intent** | **3.75** |
-| **Latency (avg / p50 / p95)** | **260.23ms / 7ms / 2410ms** |
-| **Total estimated cost** | **\$0.001351** |
+| **Avg tool calls / intent** | **3.83** |
+| **Latency (avg / p50 / p95)** | **53.7ms / 7ms / 46ms** |
+| **Total estimated cost** | **\$0.000391** |
 
 > **Honest note on `#5` (`"order 10 paneer biryanis for the office"`, Pune)**: The official dataset `dishes.json` literally contains `0` veg biryani dishes in Pune, so our anti-hallucination check refuses honestly instead of fabricating a dish or substituting an unsafe item. Zero unsafe items were ever added to any cart across all 40 intents.
 
@@ -156,7 +158,8 @@ Demo accounts (password: `Password123!`):
 ---
 
 ## Recent Updates
-- **Confirmation Gate, Budget & Injection Hardening**: Excluded `place_order` from the LLM tool loop (`LLM_ALLOWED_TOOLS`), enforced **true 2-stage confirmation above ₹2,000**, tightened `isStrictAffirmative()` against hesitant/negated replies, enforced **full `cart.total` (subtotal + delivery + GST)** against budget caps, stripped untrusted restaurant `description` text from LLM tool responses (`stripUntrustedFieldsForLlm`), disabled stale preview buttons on older chat turns, expanded regression tests to **17/17**, and tightened `run_evals.ts`.
+- **Multi-Turn Budget, Swap, ETA & Conditional Reply Hardening**: Persisted `activeBudgetLimit` & `activeMaxEtaMinutes` across turns, blocked budget-violating `"make it N"` and swap edits without mutating the cart, added full-cart rollback protection in the LLM loop, validated the final selected dish's own ETA, handled deferred confirmations (*"Yes, but don't order yet."*) politely without searching food, expanded tests to **20/20**, and added **4/4** multi-turn outcome scenarios to `run_evals.ts`.
+- **Confirmation Gate, Budget & Injection Hardening**: Excluded `place_order` from the LLM tool loop (`LLM_ALLOWED_TOOLS`), enforced **true 2-stage confirmation above ₹2,000**, tightened `isStrictAffirmative()` against hesitant/negated replies, enforced **full `cart.total` (subtotal + delivery + GST)** against budget caps, stripped untrusted restaurant `description` text from LLM tool responses (`stripUntrustedFieldsForLlm`), disabled stale preview buttons on older chat turns, and tightened `run_evals.ts`.
 - **Dedicated Desserts Shops**: Added `Madras Creamery & Sweets` (`R_DES_CHN`, Chennai), `Deccan Mithai & Bakehouse` (`R_DES_HYD`, Hyderabad), and `Bandra Sugar & Tart` (`R_DES_MUM`, Mumbai) — 8 authentic desserts each with full allergen & diet checks while keeping all original `R001`–`R120` / `D0001`–`D3000` IDs untouched.
 - **Menu Explorer Polish**: Added `Top rated` / `Fastest` / `Low to high` sorting, `Bestseller` tags (`≥ 4.8★`), deduplicated dish cards, and cleaner empty-state messaging.
 - **Real-Time Tracking Engine**: Realistic stage-based simulator (`18s → 25s → 60s → 75s`) with intermediate kitchen/rider milestones, live GPS telemetry (`GET /api/orders/:id/live`, `POST /api/orders/:id/events`), and dual SSE stream (`order_update` + `rider_telemetry`).
@@ -183,7 +186,7 @@ backend/                   Node.js 22 + Express + node:sqlite + Official MCP SDK
   src/mcp/                 Stateless Streamable HTTP /mcp server (8 typed Zod tools)
   src/agent/               Hybrid Genie agent (Gemini/OpenAI-compat + rule-engine fallback)
   src/routes/              authRoutes, commerceRoutes, agentRoutes, groupRoutes
-  tests/                   guardrails, commerce & live MCP client tests (17/17 passing)
+  tests/                   guardrails, commerce & live MCP client tests (20/20 passing)
   evals/                   Reproducible 40-intent end-to-end eval script
 ```
 

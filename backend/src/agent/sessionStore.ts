@@ -26,6 +26,8 @@ export interface AgentSession {
   pendingConfirmationId: string | null;
   pendingHighValueAck: boolean;
   pendingPreviewTotal: number | null;
+  activeBudgetLimit: number | null;
+  activeMaxEtaMinutes: number | null;
   lastOrderId: string | null;
   askedHighValueOnce: boolean;
   updatedAt: number;
@@ -47,6 +49,8 @@ export function getAgentSession(userId: string): AgentSession {
       pendingConfirmationId: null,
       pendingHighValueAck: false,
       pendingPreviewTotal: null,
+      activeBudgetLimit: null,
+      activeMaxEtaMinutes: null,
       lastOrderId: null,
       askedHighValueOnce: false,
       updatedAt: Date.now(),

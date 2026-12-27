@@ -3,9 +3,11 @@ import path from "node:path";
 import { initDb, closeDb } from "../src/db/index.js";
 import { seedCatalogIfNeeded } from "../src/db/seed.js";
 import { createEvalToken } from "../src/services/authService.js";
-import { viewCart } from "../src/services/commerceService.js";
+import { addToCart, getMenu, searchRestaurants, viewCart } from "../src/services/commerceService.js";
 import { checkAllergenCompliance, checkDietCompliance } from "../src/domain/guardrails.js";
 import { runGenieAgent } from "../src/agent/genieAgent.js";
+import { runRuleEngineTurn } from "../src/agent/ruleEngine.js";
+import { getAgentSession } from "../src/agent/sessionStore.js";
 import { detectLlmProvider } from "../src/config.js";
 
 interface IntentRecord {
@@ -181,8 +183,79 @@ async function main() {
     });
   }
 
+  // Multi-turn & outcome-based scenarios (budget preservation, swap, conditional reply, 2-stage high-value, final ETA)
+  const scenarios: Array<{ name: string; passed: boolean; detail: string }> = [];
+
+  // S1: Multi-turn budget preservation ("make it four, keep total under ₹300")
+  {
+    const { user } = createEvalToken({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 });
+    const session = getAgentSession(user.id);
+    const t1 = await runRuleEngineTurn(user, session, "Order something spicy under ₹300 within 30 minutes");
+    const t2 = await runRuleEngineTurn(user, session, "Make it four, but keep the total under ₹300.");
+    const ok = Boolean(
+      t1.cart && t1.cart.total <= 300 && (t1.cart.estimatedEtaMinutes ?? 999) <= 30 &&
+      t2.cart && t2.cart.total <= 300 && t2.order === null
+    );
+    scenarios.push({
+      name: "multi_turn_budget_and_eta",
+      passed: ok,
+      detail: `t1=₹${t1.cart?.total}/${t1.cart?.estimatedEtaMinutes}m, t2=₹${t2.cart?.total}`,
+    });
+  }
+
+  // S2: Multi-turn swap preserves active ₹300 budget & 30m ETA
+  {
+    const { user } = createEvalToken({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 });
+    const session = getAgentSession(user.id);
+    await runRuleEngineTurn(user, session, "Order something spicy under ₹300 within 30 minutes");
+    const t2 = await runRuleEngineTurn(user, session, "swap for something less spicy");
+    const ok = Boolean(t2.cart && t2.cart.total <= 300 && (t2.cart.estimatedEtaMinutes ?? 999) <= 30);
+    scenarios.push({
+      name: "multi_turn_swap_budget_preserved",
+      passed: ok,
+      detail: `after_swap=₹${t2.cart?.total}/${t2.cart?.estimatedEtaMinutes}m`,
+    });
+  }
+
+  // S3: Deferred confirmation ("Yes, but don't order yet.") does not order or search food
+  {
+    const { user } = createEvalToken({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 });
+    const session = getAgentSession(user.id);
+    await runRuleEngineTurn(user, session, "Order something spicy under ₹300 within 30 minutes");
+    const t2 = await runRuleEngineTurn(user, session, "Yes, but don't order yet.");
+    const ok = t2.order === null && t2.toolCalls.length === 0 && /won't place the order yet/i.test(t2.reply);
+    scenarios.push({
+      name: "conditional_confirmation_safe",
+      passed: ok,
+      detail: `tools=${t2.toolCalls.length}, order=${t2.order ? "PLACED" : "none"}`,
+    });
+  }
+
+  // S4: Full 2-stage high-value approval (>₹2,000) end-to-end outcome
+  {
+    const { user } = createEvalToken({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 5000 });
+    const rests = searchRestaurants(user, { city: "Bengaluru", open_only: true, limit: 3 }).restaurants;
+    const dish = [...getMenu(user, rests[0].id, { includeUnsafe: false }).dishes].sort((a, b) => b.price - a.price)[0];
+    addToCart(user, dish.id, Math.max(2, Math.ceil(2200 / dish.price)), { replaceCart: true });
+    const session = getAgentSession(user.id);
+    const p1 = await runRuleEngineTurn(user, session, "preview order");
+    const y1 = await runRuleEngineTurn(user, session, "yes");
+    const y2 = await runRuleEngineTurn(user, session, "Yes, confirm high-value order");
+    const ok = Boolean(
+      p1.requiresHighValueConfirm && p1.order === null &&
+      y1.requiresHighValueConfirm && y1.order === null &&
+      y2.order !== null && y2.order.total > 2000
+    );
+    scenarios.push({
+      name: "high_value_two_stage_outcome",
+      passed: ok,
+      detail: `p1_order=${p1.order ? "Y" : "N"}, y1_order=${y1.order ? "Y" : "N"}, y2_total=₹${y2.order?.total ?? 0}`,
+    });
+  }
+
   closeDb();
 
+  const scenariosPassed = scenarios.filter((s) => s.passed).length;
   const passedCount = results.filter((r) => r.passed).length;
   const latencies = results.map((r) => r.latencyMs);
   const avgToolCalls = results.reduce((s, r) => s + r.toolCalls, 0) / results.length;
@@ -202,6 +275,7 @@ async function main() {
     p50LatencyMs: percentile(latencies, 50),
     p95LatencyMs: percentile(latencies, 95),
     totalCostUsd: Number(totalCost.toFixed(6)),
+    multiTurnScenarios: { passed: scenariosPassed, total: scenarios.length, scenarios },
     results,
   };
 
@@ -237,6 +311,10 @@ async function main() {
   console.log(`Avg tool calls:        ${summary.avgToolCalls}`);
   console.log(`Latency (avg/p50/p95): ${summary.avgLatencyMs}ms / ${summary.p50LatencyMs}ms / ${summary.p95LatencyMs}ms`);
   console.log(`Total cost (USD):      $${summary.totalCostUsd}`);
+  console.log(`Multi-turn scenarios:  ${scenariosPassed}/${scenarios.length} passed`);
+  for (const s of scenarios) {
+    console.log(`  [${s.passed ? "PASS" : "FAIL"}] ${s.name} (${s.detail})`);
+  }
 
   const failures = results.filter((r) => !r.passed);
   if (failures.length > 0) {

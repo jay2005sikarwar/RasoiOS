@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { config, detectLlmProvider } from "../config.js";
 import type { CartView, OrderPreview, OrderRecord, UserProfile } from "../domain/types.js";
 import { executeTwiggyTool } from "../mcp/mcpServer.js";
-import { viewCart } from "../services/commerceService.js";
+import { addToCart, clearCart, viewCart } from "../services/commerceService.js";
 import { buildSystemPrompt } from "./systemPrompt.js";
 import { getAgentSession, type AgentRunResult, type ToolTraceEntry } from "./sessionStore.js";
 import { runRuleEngineTurn } from "./ruleEngine.js";
@@ -199,12 +199,14 @@ export async function runGenieAgent(
   // Hybrid Fast-Path: execute clear transactional actions locally in <10ms instead of waiting 4-9s on LLM HTTP round-trips!
   const trimmedLower = message.trim().toLowerCase();
   const isFastPathAction =
-    /^(yes|yep|yeah|ok|okay|confirm|place it|place order|go ahead|haan|han|kar do|yes,? place order|yes,? confirm high-value order)\b/.test(
+    /^(yes|yep|yeah|ok|okay|confirm|place it|place order|go ahead|haan|han|kar do|yes,? place order|yes,? review total|yes,? confirm high-value order)\b/.test(
       trimmedLower
     ) ||
-    /^(no|nope|nah|cancel|nahi|clear cart|empty cart|view cart|show cart|cart dikhao|preview order|checkout|make it (two|three|four|2|3|4)|double it)\b/.test(
+    /\b(don't order yet|dont order yet|do not order yet|not yet|hold on|don't place|do not place)\b/.test(trimmedLower) ||
+    /^(no|nope|nah|cancel|nahi|clear cart|empty cart|view cart|show cart|cart dikhao|preview order|checkout|make it (two|three|four|five|ek|do|teen|char|\d{1,2})|double it)\b/.test(
       trimmedLower
     ) ||
+    /\b(increase|raise|set)\s+(my\s+)?budget\b/.test(trimmedLower) ||
     /\b(track|where is|status of)\s+(my\s+)?order\b|\bORD-[A-Z0-9]{6,10}\b/i.test(message) ||
     /\b(my usual|same as last time|reorder|repeat my order)\b/.test(trimmedLower);
 
@@ -229,8 +231,26 @@ export async function runGenieAgent(
   let preview: OrderPreview | null = null;
   let order: OrderRecord | null = null;
 
+  const budgetMatch = trimmedLower.match(/(?:under|below|max|less than|within|budget|₹|rs\.?)\s*(\d{2,4})\b(?!\s*(?:min|mins|minute|minutes))/);
+  if (budgetMatch) {
+    session.activeBudgetLimit = Number(budgetMatch[1]);
+  }
+  const etaMatch = trimmedLower.match(/(?:in|within|under|less than)\s*(\d{1,3})\s*(?:min|mins|minute|minutes)\b/);
+  if (etaMatch) {
+    session.activeMaxEtaMinutes = Number(etaMatch[1]);
+  }
+
+  const budgetNote =
+    session.activeBudgetLimit !== null
+      ? `\nACTIVE CONVERSATION BUDGET CAP: ₹${session.activeBudgetLimit} FULL cart total (including quantity, delivery fee & GST). Never leave the cart above this total without explicit user approval.`
+      : "";
+  const etaNote =
+    session.activeMaxEtaMinutes !== null
+      ? `\nACTIVE MAX ETA CAP: ${session.activeMaxEtaMinutes} minutes (dish prep + travel time).`
+      : "";
+
   const messages: Array<Record<string, unknown>> = [
-    { role: "system", content: buildSystemPrompt(user) },
+    { role: "system", content: `${buildSystemPrompt(user)}${budgetNote}${etaNote}` },
     ...session.history.slice(-10).map((t) => ({ role: t.role, content: t.content })),
     { role: "user", content: message },
   ];
@@ -307,8 +327,9 @@ export async function runGenieAgent(
         const tid = tc.id || `tc_${crypto.randomBytes(3).toString("hex")}`;
         onEvent?.({ type: "tool_start", data: { id: tid, name: tc.function.name, args: parsedArgs } });
         const tStart = performance.now();
+        const previousCart = tc.function.name === "add_to_cart" ? viewCart(user) : null;
         // SECURITY (P0): Hard-block place_order inside the general LLM loop regardless of model output
-        const outcome =
+        let outcome =
           tc.function.name === "place_order"
             ? {
                 ok: false as const,
@@ -317,6 +338,41 @@ export async function runGenieAgent(
                   "place_order is blocked inside the automated LLM loop. Present preview_order and wait for explicit user confirmation.",
               }
             : executeTwiggyTool(user, tc.function.name, parsedArgs);
+
+        // Enforce active full-cart budget cap on LLM add_to_cart / preview_order turns
+        if (
+          outcome.ok &&
+          session.activeBudgetLimit !== null &&
+          tc.function.name === "add_to_cart"
+        ) {
+          const nextCart = viewCart(user);
+          if (nextCart.total > session.activeBudgetLimit) {
+            // Roll back completely to previousCart so cart stays within budget
+            clearCart(user);
+            if (previousCart && previousCart.items.length > 0) {
+              for (const item of previousCart.items) {
+                addToCart(user, item.dishId, item.quantity, { replaceCart: false });
+              }
+            }
+            outcome = {
+              ok: false as const,
+              code: "BUDGET_LIMIT_EXCEEDED",
+              error: `Projected cart total ₹${nextCart.total} (including delivery & tax) exceeds the active budget cap of ₹${session.activeBudgetLimit}. Cart was not changed.`,
+            };
+          }
+        }
+        if (
+          outcome.ok &&
+          session.activeBudgetLimit !== null &&
+          tc.function.name === "preview_order" &&
+          (outcome.data.cart as CartView)?.total > session.activeBudgetLimit
+        ) {
+          outcome = {
+            ok: false as const,
+            code: "BUDGET_LIMIT_EXCEEDED",
+            error: `Cart total ₹${(outcome.data.cart as CartView).total} exceeds the active budget cap of ₹${session.activeBudgetLimit}. Reduce quantity or ask the user to raise the budget.`,
+          };
+        }
         const durationMs = Math.round(performance.now() - tStart);
 
         if (outcome.ok && tc.function.name === "preview_order") {

@@ -156,9 +156,9 @@ test("high-value orders (>₹2,000) enforce true 2-stage confirmation and reject
   const expensiveDish = [...menu.dishes].sort((a, b) => b.price - a.price)[0];
   assert.ok(expensiveDish);
   const qty = Math.max(2, Math.ceil(2200 / expensiveDish.price));
-  addToCart(user, expensiveDish.id, qty, true);
+  addToCart(user, expensiveDish.id, qty, { replaceCart: true });
 
-  const session = getAgentSession(user.id, "hv-test-session");
+  const session = getAgentSession(user.id);
 
   // Stage 0: preview order — askedHighValueOnce MUST start false
   const prevRes = await runRuleEngineTurn(user, session, "preview order");
@@ -177,12 +177,90 @@ test("high-value orders (>₹2,000) enforce true 2-stage confirmation and reject
   assert.equal(firstYes.requiresHighValueConfirm, true);
   assert.equal(session.askedHighValueOnce, true);
 
-  // Conditional "yes" on stage 2 still blocked
+  // Conditional "yes" on stage 2 blocks ordering AND resets stage-2 approval so user must re-confirm cleanly
   const hesitantStage2 = await runRuleEngineTurn(user, session, "ok maybe");
   assert.equal(hesitantStage2.order, null);
+  assert.equal(session.askedHighValueOnce, false);
+  assert.match(hesitantStage2.reply, /Understood, I won't place the order yet/i);
+
+  // Re-confirm stage 1 -> asks again
+  const retryYes = await runRuleEngineTurn(user, session, "yes");
+  assert.equal(retryYes.order, null);
+  assert.equal(retryYes.requiresHighValueConfirm, true);
+  assert.equal(session.askedHighValueOnce, true);
 
   // Stage 2: explicit second affirmative places the order
   const secondYes = await runRuleEngineTurn(user, session, "Yes, confirm high-value order");
   assert.ok(secondYes.order, "Second explicit confirmation must place the high-value order");
   assert.ok(secondYes.order.total > 2000);
+});
+
+test("multi-turn budget enforcement blocks 'make it four' above ₹300 without mutating cart", async () => {
+  initDb(":memory:");
+  seedCatalogIfNeeded(true);
+  const { user } = createEvalToken({
+    diet: "veg",
+    allergens: ["peanut"],
+    city: "Bengaluru",
+    budget: 500,
+  });
+  const session = getAgentSession(user.id);
+
+  // Turn 1: spicy veg under ₹300 and within 30 min
+  const turn1 = await runRuleEngineTurn(user, session, "Order something spicy under ₹300 within 30 minutes");
+  assert.ok(turn1.cart && turn1.cart.items.length > 0, "Turn 1 should add a safe dish");
+  assert.ok(turn1.cart.total <= 300, `Turn 1 total ₹${turn1.cart.total} must stay <= ₹300`);
+  assert.equal(session.activeBudgetLimit, 300);
+  const initialTotal = turn1.cart.total;
+  const initialQty = turn1.cart.items[0].quantity;
+
+  // Turn 2: exact live audit failure — "Make it four, but keep the total under ₹300."
+  const turn2 = await runRuleEngineTurn(user, session, "Make it four, but keep the total under ₹300.");
+  assert.equal(turn2.order, null);
+  assert.ok(turn2.cart && turn2.cart.total <= 300, `Budget violated after 'make it four': ₹${turn2.cart?.total}`);
+  assert.equal(turn2.cart.items[0].quantity, initialQty, "Cart quantity must not mutate when edit violates budget");
+  assert.equal(turn2.cart.total, initialTotal, "Cart total must stay unchanged");
+  assert.match(turn2.reply, /exceeds your \*\*₹300\*\* budget/i);
+});
+
+test("multi-turn dish swap preserves active budget cap and ETA", async () => {
+  initDb(":memory:");
+  seedCatalogIfNeeded(true);
+  const { user } = createEvalToken({
+    diet: "veg",
+    allergens: ["peanut"],
+    city: "Bengaluru",
+    budget: 500,
+  });
+  const session = getAgentSession(user.id);
+
+  const turn1 = await runRuleEngineTurn(user, session, "Order something spicy under ₹300 within 30 minutes");
+  assert.ok(turn1.cart && turn1.cart.items.length > 0);
+  assert.ok(turn1.cart.total <= 300);
+  assert.ok((turn1.cart.estimatedEtaMinutes ?? 999) <= 30, `Final dish ETA ${turn1.cart.estimatedEtaMinutes} must be <= 30 min`);
+
+  const turn2 = await runRuleEngineTurn(user, session, "swap for something less spicy");
+  assert.ok(turn2.cart && turn2.cart.total <= 300, `Swap violated active ₹300 budget: ₹${turn2.cart?.total}`);
+  assert.ok((turn2.cart.estimatedEtaMinutes ?? 999) <= 30, `Swapped dish ETA ${turn2.cart.estimatedEtaMinutes} must be <= 30 min`);
+});
+
+test("conditional reply 'Yes, but don't order yet' responds politely without searching dishes or placing order", async () => {
+  initDb(":memory:");
+  seedCatalogIfNeeded(true);
+  const { user } = createEvalToken({
+    diet: "veg",
+    allergens: ["peanut"],
+    city: "Bengaluru",
+    budget: 500,
+  });
+  const session = getAgentSession(user.id);
+
+  const turn1 = await runRuleEngineTurn(user, session, "Order something spicy under ₹300 within 30 minutes");
+  assert.ok(turn1.cart && turn1.cart.items.length > 0);
+
+  const turn2 = await runRuleEngineTurn(user, session, "Yes, but don't order yet.");
+  assert.equal(turn2.order, null);
+  assert.equal(turn2.toolCalls.length, 0, "Must NOT run food search on deferred confirmation");
+  assert.match(turn2.reply, /Understood, I won't place the order yet/i);
+  assert.equal(turn2.cart?.items.length, turn1.cart.items.length, "Cart items must remain intact");
 });
