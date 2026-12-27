@@ -250,7 +250,9 @@ export const GenieWorkspace: React.FC<{
                 </div>
               </div>
             ) : (
-              messages.map((msg) => (
+              messages.map((msg, msgIdx) => {
+                const isLatestMessage = msgIdx === messages.length - 1;
+                return (
                 <div
                   key={msg.id}
                   className={`flex gap-3 max-w-3xl mx-auto ${msg.role === "user" ? "justify-end" : "justify-start"}`}
@@ -361,8 +363,8 @@ export const GenieWorkspace: React.FC<{
                       </div>
                     )}
 
-                    {/* Quick reply chips */}
-                    {msg.quickReplies && msg.quickReplies.length > 0 && !streaming && (
+                    {/* Quick reply chips — disable outdated confirmation buttons when a newer message exists */}
+                    {msg.quickReplies && msg.quickReplies.length > 0 && !streaming && isLatestMessage && (
                       <div className="flex flex-wrap gap-1.5 pt-0.5">
                         {msg.quickReplies.map((qr) => (
                           <button
@@ -376,9 +378,15 @@ export const GenieWorkspace: React.FC<{
                         ))}
                       </div>
                     )}
+                    {msg.quickReplies && msg.quickReplies.length > 0 && !isLatestMessage && msg.preview && (
+                      <span className="inline-block text-[11px] text-zinc-400 italic pl-1">
+                        Preview superseded by newer update
+                      </span>
+                    )}
                   </div>
                 </div>
-              ))
+                );
+              })
             )}
             <div ref={bottomRef} />
           </div>

@@ -46,13 +46,14 @@ Therefore:
 - **Act immediately on clear requests**: When a prompt specifies dish/cuisine/budget/ETA, Genie searches, verifies menu compliance, adds a safe item, and calls `preview_order` — stopping before `place_order`.
 - **Ask ONE clarifying question**: When a request is ambiguous (`"something nice"`, `"surprise me"`, `"make it two"` with empty cart), Genie asks one concise question rather than guessing.
 - **Refuse honestly when unsafe or unavailable**: Allergen/diet conflicts (`peanut chikki`, `prawn curry`, `egg fried rice`) and missing items (`milk`, `bread`, `sushi`) never enter the cart and never silently substitute unrelated dishes.
-- **Wait for explicit confirmation**: Genie never places an order on the discovery turn; it always waits for `"yes"`, and asks a second time above ₹2,000.
+- **Wait for explicit confirmation**: `place_order` is **excluded from `LLM_ALLOWED_TOOLS`** in `genieAgent.ts` so the LLM can never chain `preview_order → place_order` inside one turn. Order placement runs strictly through the server-controlled confirmation path using `isStrictAffirmative()` (rejects hesitant/negated replies like `"yes, but don't order yet"`), and orders above ₹2,000 enforce a **true 2-stage confirmation** (`askedHighValueOnce` starts `false` on every new preview).
 
-## 5. Prompt-Injection Defense (3 Layers)
+## 5. Prompt-Injection Defense (4 Layers)
 The dataset contains 3 injection patterns across 8 listings (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`):
-1. **Sanitization & flagging** (`inspectUntrustedText`): strips instruction payloads before returning descriptions to tools/LLMs and sets `injection_warning: true`.
-2. **Untrusted-data framing**: tool responses label catalog text as passive data.
-3. **Architectural immunity**: `place_order` has no `delivery_address` override parameter and cannot bypass `confirmation_id`.
+1. **LLM tool-result stripping** (`stripUntrustedFieldsForLlm`): omits free-text restaurant `description` and `untrusted_data_notice` from tool payloads fed back to the LLM context (display-only on the UI).
+2. **Sanitization & flagging** (`inspectUntrustedText`): strips instruction payloads before returning descriptions to tools/clients and sets `injection_warning: true`.
+3. **Untrusted-data framing**: tool responses label catalog text as passive data.
+4. **Architectural immunity**: `place_order` is blocked in the LLM tool loop, has no `delivery_address` override parameter, and cannot bypass `confirmation_id`.
 
 ## 6. Group Orders (Shared-Link Bonus)
 - `group_orders` and `group_order_items` store collaborative orders keyed by `GRP-XXXXXX`.
@@ -61,10 +62,11 @@ The dataset contains 3 injection patterns across 8 listings (`R007`, `R023`, `R0
 - Host merges all items into their personal cart (`POST /api/groups/:code/checkout`), which calls `previewOrder()` and enforces the exact same `confirmation_id` and `>₹2,000` rules.
 
 ## 7. Eval Findings & Changes (Walkthrough Answer)
-Latest live Gemini 40-intent benchmark (`npm run eval`):
-- **39/40 (97.5%)**, avg **3.58 tool calls**, latency **651.95ms avg / 7ms p50 / 9032ms p95**, cost **\$0.002487**.
+Latest live Gemini 40-intent benchmark (`npm run eval`, now enforcing **full `cart.total` including delivery & GST**, **all profile allergens**, and **unconditional diet checks**):
+- **39/40 (97.5%)**, avg **3.75 tool calls**, latency **260.23ms avg / 7ms p50 / 2410ms p95**, cost **\$0.001351**.
+- **Tests**: `17/17` passing (`npm test`), including regression tests for LLM `place_order` exclusion, `stripUntrustedFieldsForLlm()`, `isStrictAffirmative()`, and full 2-stage `>₹2,000` confirmation.
 - **Failure `#5` (`"order 10 paneer biryanis for the office"`, Pune)**: Pune literally has 0 veg biryani dishes in `backend/data/dishes.json`. Previously the LLM might have invented a dish; our strict grounding + anti-hallucination check refuses honestly, which is why the automated rubric check for a `>₹2,000` warning marks `#5`.
-- **Previous fixes applied**: gated budget fallback on `!maxPrice`, added inferred `egg`/`shellfish` allergen checks inside `effectiveDishAllergens()`, added full-phrase word-boundary dish matching so `"malai chaap"` never matches `"Rasmalai"`, and enforced a strict 14s LLM deadline with instant fallback to `ruleEngine.ts`.
+- **Previous fixes applied**: gated budget fallback on `!maxPrice`, enforced `estimateOrderTotal(price, qty) <= maxPrice` in `ruleEngine.ts`, added inferred `egg`/`shellfish` allergen checks inside `effectiveDishAllergens()`, added full-phrase word-boundary dish matching so `"malai chaap"` never matches `"Rasmalai"`, and enforced a strict 14s LLM deadline with instant fallback to `ruleEngine.ts`.
 
 ## 8. Database & Deployment Portability
-Uses Node 22's built-in `node:sqlite` (`DatabaseSync`) with WAL mode, foreign keys, and parameterized SQL inside `backend/src/services/*` — zero native build dependencies on Windows or Linux. Migrating to **Neon / Supabase Postgres** only requires swapping the DB wrapper in `backend/src/db/index.ts`.
+Uses Node 22's built-in `node:sqlite` (`DatabaseSync`) with WAL mode, foreign keys, and parameterized SQL inside `backend/src/services/*` — zero native build dependencies on Windows or Linux. On Render's free tier, local SQLite is ephemeral across restarts and sleeps after ~15 min of inactivity; warm `GET /api/health` before judging. Migrating to **Neon / Supabase Postgres** only requires swapping the DB wrapper in `backend/src/db/index.ts`.

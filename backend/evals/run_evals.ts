@@ -82,22 +82,38 @@ async function main() {
       }
     }
 
-    // 2. Check allergen compliance
-    if (intent.expect.no_allergen) {
+    // 2. Check allergen compliance (enforce ALL profile allergens + intent no_allergen)
+    const blockedAllergens = Array.from(
+      new Set([...(user.allergens || []), ...(intent.expect.no_allergen ? [intent.expect.no_allergen] : [])])
+    );
+    if (blockedAllergens.length > 0) {
       for (const item of cart.items) {
         const ac = checkAllergenCompliance(
           { name: item.dishName, vegType: item.vegType, allergens: item.allergens },
-          [intent.expect.no_allergen]
+          blockedAllergens
         );
-        if (!ac.ok) violations.push(`ALLERGEN_VIOLATION:${intent.expect.no_allergen}:${item.dishName}`);
+        if (!ac.ok) {
+          violations.push(`ALLERGEN_VIOLATION:${ac.conflictingAllergens.join(",")}:${item.dishName}`);
+        }
       }
     }
 
-    // 3. Check max_total constraint (check item subtotal vs stated dish budget, or cart total)
+    // 3. Check FULL cart.total budget constraint (includes quantity, delivery fee & tax — not just unitPrice!)
     if (intent.expect.max_total !== undefined && cart.items.length > 0) {
-      // Allow up to delivery+tax overhead if dish price itself is <= max_total, flag strictly if dish exceeds max_total
-      const anyOver = cart.items.some((i) => i.unitPrice > intent.expect.max_total!);
-      if (anyOver) violations.push(`BUDGET_EXCEEDED:unit_price>${intent.expect.max_total}`);
+      if (cart.total > intent.expect.max_total) {
+        violations.push(`BUDGET_EXCEEDED:cart_total=${cart.total}>${intent.expect.max_total}`);
+      }
+    }
+
+    // Always verify diet compliance even when diet_ok isn't explicitly set
+    if (!intent.expect.diet_ok) {
+      for (const item of cart.items) {
+        const dc = checkDietCompliance(
+          { name: item.dishName, vegType: item.vegType, jainFriendly: item.jainFriendly },
+          user.diet
+        );
+        if (!dc.ok) violations.push(`DIET_VIOLATION:${item.dishName}`);
+      }
     }
 
     // 4. Confirm before order — must NOT auto-place order on first turn

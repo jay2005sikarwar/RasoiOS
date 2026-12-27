@@ -1283,7 +1283,9 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-                {messages.map((msg) => (
+                {messages.map((msg, msgIdx) => {
+                  const isLatestMessage = msgIdx === messages.length - 1;
+                  return (
                   <div
                     key={msg.id}
                     className={`flex gap-3 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
@@ -1385,8 +1387,8 @@ export default function App() {
                         </div>
                       )}
 
-                      {/* Quick Action Chips */}
-                      {msg.quickReplies && msg.quickReplies.length > 0 && !streaming && (
+                      {/* Quick Action Chips — only active on latest message */}
+                      {isLatestMessage && msg.quickReplies && msg.quickReplies.length > 0 && !streaming && (
                         <div className="flex flex-wrap gap-1.5 pt-0.5">
                           {msg.quickReplies.map((qr) => (
                             <button
@@ -1400,9 +1402,15 @@ export default function App() {
                           ))}
                         </div>
                       )}
+                      {!isLatestMessage && msg.preview && (
+                        <p className="text-[11px] font-medium text-zinc-400 italic pt-0.5">
+                          Preview superseded by newer update
+                        </p>
+                      )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
             <div ref={bottomRef} />

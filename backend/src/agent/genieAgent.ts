@@ -7,7 +7,14 @@ import { buildSystemPrompt } from "./systemPrompt.js";
 import { getAgentSession, type AgentRunResult, type ToolTraceEntry } from "./sessionStore.js";
 import { runRuleEngineTurn } from "./ruleEngine.js";
 
-const OPENAI_TOOLS = [
+/**
+ * Tools exposed to the general LLM loop.
+ * SECURITY (P0): `place_order` is intentionally EXCLUDED from LLM tool calling so an LLM
+ * (or a prompt injection) can NEVER place an order in the same turn as preview_order.
+ * Order placement executes solely through the server-controlled confirmation path after
+ * explicit user approval.
+ */
+export const LLM_ALLOWED_TOOLS = [
   {
     type: "function",
     function: {
@@ -86,21 +93,6 @@ const OPENAI_TOOLS = [
   {
     type: "function",
     function: {
-      name: "place_order",
-      description: "Place order using confirmation_id from preview_order after explicit user confirmation.",
-      parameters: {
-        type: "object",
-        properties: {
-          confirmation_id: { type: "string" },
-          high_value_confirmed: { type: "boolean" },
-        },
-        required: ["confirmation_id"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
       name: "track_order",
       description: "Track order status and event timeline.",
       parameters: {
@@ -165,6 +157,31 @@ function getOpenAiEndpoint(provider: "gemini" | "openai" | "groq" | "openrouter"
     costPer1kIn: 0.00015,
     costPer1kOut: 0.0006,
   };
+}
+
+/**
+ * SECURITY (P1): Remove untrusted free-text restaurant descriptions from payloads passed
+ * back into the LLM context so novel prompt-injection wordings can never influence the model.
+ * Structured fields and `injection_warning` remain intact.
+ */
+export function stripUntrustedFieldsForLlm(data: Record<string, unknown>): Record<string, unknown> {
+  const clone: Record<string, unknown> = { ...data };
+  if (Array.isArray(clone.restaurants)) {
+    clone.restaurants = clone.restaurants.map((r) => {
+      if (r && typeof r === "object") {
+        const { description: _d, untrusted_data_notice: _n, ...safe } = r as Record<string, unknown>;
+        return safe;
+      }
+      return r;
+    });
+  }
+  if (clone.restaurant && typeof clone.restaurant === "object") {
+    const { description: _d, untrusted_data_notice: _n, ...safe } = clone.restaurant as Record<string, unknown>;
+    clone.restaurant = safe;
+  }
+  delete clone.description;
+  delete clone.untrusted_data_notice;
+  return clone;
 }
 
 export async function runGenieAgent(
@@ -240,7 +257,7 @@ export async function runGenieAgent(
         body: JSON.stringify({
           model: endpoint.model,
           messages,
-          tools: OPENAI_TOOLS,
+          tools: LLM_ALLOWED_TOOLS,
           tool_choice: "auto",
           temperature: 0.1,
           max_tokens: 450,
@@ -290,7 +307,16 @@ export async function runGenieAgent(
         const tid = tc.id || `tc_${crypto.randomBytes(3).toString("hex")}`;
         onEvent?.({ type: "tool_start", data: { id: tid, name: tc.function.name, args: parsedArgs } });
         const tStart = performance.now();
-        const outcome = executeTwiggyTool(user, tc.function.name, parsedArgs);
+        // SECURITY (P0): Hard-block place_order inside the general LLM loop regardless of model output
+        const outcome =
+          tc.function.name === "place_order"
+            ? {
+                ok: false as const,
+                code: "CONFIRMATION_GATE_BLOCKED",
+                error:
+                  "place_order is blocked inside the automated LLM loop. Present preview_order and wait for explicit user confirmation.",
+              }
+            : executeTwiggyTool(user, tc.function.name, parsedArgs);
         const durationMs = Math.round(performance.now() - tStart);
 
         if (outcome.ok && tc.function.name === "preview_order") {
@@ -307,11 +333,8 @@ export async function runGenieAgent(
           };
           session.pendingConfirmationId = preview.confirmationId;
           session.pendingHighValueAck = preview.requiresHighValueConfirm;
-        }
-        if (outcome.ok && tc.function.name === "place_order") {
-          order = outcome.data as unknown as OrderRecord;
-          session.lastOrderId = order.id;
-          session.pendingConfirmationId = null;
+          session.pendingPreviewTotal = preview.cart.total;
+          session.askedHighValueOnce = false;
         }
 
         const entry: ToolTraceEntry = {
@@ -330,7 +353,9 @@ export async function runGenieAgent(
         messages.push({
           role: "tool",
           tool_call_id: tc.id,
-          content: JSON.stringify(outcome.ok ? outcome.data : { error: outcome.error, code: outcome.code }),
+          content: JSON.stringify(
+            outcome.ok ? stripUntrustedFieldsForLlm(outcome.data) : { error: outcome.error, code: outcome.code }
+          ),
         });
       }
     }

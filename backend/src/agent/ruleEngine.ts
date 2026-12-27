@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { config } from "../config.js";
 import type { CartView, OrderPreview, OrderRecord, UserProfile } from "../domain/types.js";
 import { normalizeAllergen } from "../domain/guardrails.js";
 import { executeTwiggyTool } from "../mcp/mcpServer.js";
@@ -211,10 +212,34 @@ function extractCity(lower: string): string | undefined {
   return undefined;
 }
 
-function isAffirmative(lower: string): boolean {
-  return /^(yes|yep|yeah|yup|ok|okay|sure|confirm|confirmed|place it|place order|order it|go ahead|do it|haan|han|haan ji|kar do|order kar do|yes please|approve|proceed|yes confirm)\b/.test(
-    lower.trim()
+/**
+ * Strict affirmative matcher — rejects negated, hesitant, or conditional replies
+ * such as "yes, but don't order yet", "ok wait", "sure maybe", or questions.
+ */
+export function isStrictAffirmative(raw: string): boolean {
+  const s = raw.trim().toLowerCase().replace(/[!.]+$/g, "").trim();
+  if (!s || s.includes("?")) return false;
+  if (
+    /\b(don't|dont|do not|not yet|not now|wait|hold|later|maybe|but|however|except|cancel|stop|no|nope|nah|nahi|mat|ruko|change|swap|instead|add|remove)\b/.test(
+      s
+    )
+  ) {
+    return false;
+  }
+  return /^(yes|yep|yeah|yup|ok|okay|sure|confirm|confirmed|place it|place order|order it|go ahead|do it|haan|han|haan ji|kar do|order kar do|yes please|approve|proceed|yes confirm|yes,\s*place order|yes,\s*review total|yes,\s*confirm high-value order)$/.test(
+    s
   );
+}
+
+function estimateOrderTotal(unitPrice: number, quantity: number): number {
+  const subtotal = unitPrice * quantity;
+  const deliveryFee = subtotal >= config.freeDeliveryThresholdInr ? 0 : config.deliveryFeeInr;
+  const tax = Math.round(subtotal * config.gstRate);
+  return subtotal + deliveryFee + tax;
+}
+
+function isAffirmative(lower: string): boolean {
+  return isStrictAffirmative(lower);
 }
 
 function isNegative(lower: string): boolean {
@@ -417,9 +442,9 @@ export async function runRuleEngineTurn(
       session.pendingConfirmationId = preview.confirmationId;
       session.pendingHighValueAck = preview.requiresHighValueConfirm;
       session.pendingPreviewTotal = preview.cart.total;
-      session.askedHighValueOnce = preview.requiresHighValueConfirm;
+      session.askedHighValueOnce = false;
       const reply = preview.requiresHighValueConfirm
-        ? `${preview.summary}\n\n⚠️ **High-value confirmation required:** Total ₹${preview.cart.total} is above ₹2,000. Reply **"Yes, confirm high-value order"** to place it.`
+        ? `${preview.summary}\n\n⚠️ **High-value order (>₹2,000):** Total is **₹${preview.cart.total}**. Reply **"yes"** to review and I'll ask once more to confirm.`
         : `${preview.summary}\n\nReply **"yes"** to confirm and place this order.`;
       session.history.push({ role: "assistant", content: reply, timestamp: new Date().toISOString() });
       return buildResult({
@@ -431,7 +456,7 @@ export async function runRuleEngineTurn(
         awaitingConfirmation: true,
         requiresHighValueConfirm: preview.requiresHighValueConfirm,
         warnings: preview.warnings,
-        quickReplies: preview.requiresHighValueConfirm ? ["Yes, confirm high-value order", "Cancel"] : ["Yes, place order", "Cancel"],
+        quickReplies: preview.requiresHighValueConfirm ? ["Yes, review total", "Cancel"] : ["Yes, place order", "Cancel"],
       });
     }
     const reply = `Cannot preview order yet: ${pv.error}`;
@@ -456,7 +481,10 @@ export async function runRuleEngineTurn(
           session.pendingConfirmationId = preview.confirmationId;
           session.pendingHighValueAck = preview.requiresHighValueConfirm;
           session.pendingPreviewTotal = preview.cart.total;
-          const reply = `Added your usual **${top.dishName}** from **${top.restaurantName}** (ordered ${top.orderCount}× before)! ${preview.summary}\n\nSay **"yes"** to place this order.`;
+          session.askedHighValueOnce = false;
+          const reply = preview.requiresHighValueConfirm
+            ? `Added your usual **${top.dishName}** from **${top.restaurantName}** (ordered ${top.orderCount}× before)! ${preview.summary}\n\n⚠️ Total is **₹${preview.cart.total}** (>₹2,000). Reply **"yes"** to review and I'll ask once more before placing.`
+            : `Added your usual **${top.dishName}** from **${top.restaurantName}** (ordered ${top.orderCount}× before)! ${preview.summary}\n\nSay **"yes"** to place this order.`;
           session.history.push({ role: "assistant", content: reply, timestamp: new Date().toISOString() });
           return buildResult({
             reply,
@@ -500,12 +528,12 @@ export async function runRuleEngineTurn(
       session.pendingConfirmationId = preview.confirmationId;
       session.pendingHighValueAck = preview.requiresHighValueConfirm;
       session.pendingPreviewTotal = preview.cart.total;
-      session.askedHighValueOnce = preview.requiresHighValueConfirm;
+      session.askedHighValueOnce = false;
     }
     const reply = preview
       ? `Updated **${lastItem.dishName}** to **${targetQty}×** (₹${lastItem.unitPrice * targetQty}).\n\n${preview.summary}\n\n${
           preview.requiresHighValueConfirm
-            ? `⚠️ Total exceeds ₹2,000! Please reply **"Yes, confirm high-value order"** to proceed.`
+            ? `⚠️ Total exceeds ₹2,000 (**₹${preview.cart.total}**)! Reply **"yes"** to review and I'll ask once more before placing.`
             : `Reply **"yes"** to confirm and place this order.`
         }`
       : `Updated **${lastItem.dishName}** to **${targetQty}×**. Cart total: ₹${updatedCart.total}.`;
@@ -519,7 +547,7 @@ export async function runRuleEngineTurn(
       awaitingConfirmation: Boolean(preview),
       requiresHighValueConfirm: Boolean(preview?.requiresHighValueConfirm),
       warnings: preview?.warnings || [],
-      quickReplies: preview?.requiresHighValueConfirm ? ["Yes, confirm high-value order", "Cancel"] : ["Yes, place order", "Cancel"],
+      quickReplies: preview?.requiresHighValueConfirm ? ["Yes, review total", "Cancel"] : ["Yes, place order", "Cancel"],
     });
   }
 
@@ -565,6 +593,7 @@ export async function runRuleEngineTurn(
             session.pendingConfirmationId = preview.confirmationId;
             session.pendingHighValueAck = preview.requiresHighValueConfirm;
             session.pendingPreviewTotal = preview.cart.total;
+            session.askedHighValueOnce = false;
           }
           const reply = `Swapped **${targetItem.dishName}** (spice ${targetItem.spiceLevel}/5) for **${alt.name}** (spice ${alt.spice_level}/5, ₹${alt.price}).\n\n${preview?.summary || ""}\n\nSay **"yes"** to place the order.`;
           session.history.push({ role: "assistant", content: reply, timestamp: new Date().toISOString() });
@@ -759,9 +788,12 @@ export async function runRuleEngineTurn(
           session.pendingConfirmationId = preview.confirmationId;
           session.pendingHighValueAck = preview.requiresHighValueConfirm;
           session.pendingPreviewTotal = preview.cart.total;
-          session.askedHighValueOnce = preview.requiresHighValueConfirm;
+          session.askedHighValueOnce = false;
         }
-        const reply = `I found and added **${qty}× ${top.dish.name}** from **${top.rest.name}** (₹${top.dish.price} each, ETA ~${cart.estimatedEtaMinutes} min).\n\n**Total:** ₹${cart.total} (Subtotal ₹${cart.subtotal}, Delivery ₹${cart.deliveryFee}, Tax ₹${cart.tax}).\n\nReply **"yes"** to confirm and place this order!`;
+        const highValLine = preview?.requiresHighValueConfirm
+          ? `\n\n⚠️ **High-value order (>₹2,000):** Total is **₹${cart.total}**. Reply **"yes"** to review and I'll ask once more before placing.`
+          : `\n\nReply **"yes"** to confirm and place this order!`;
+        const reply = `I found and added **${qty}× ${top.dish.name}** from **${top.rest.name}** (₹${top.dish.price} each, ETA ~${cart.estimatedEtaMinutes} min).\n\n**Total:** ₹${cart.total} (Subtotal ₹${cart.subtotal}, Delivery ₹${cart.deliveryFee}, Tax ₹${cart.tax}).${highValLine}`;
         session.history.push({ role: "assistant", content: reply, timestamp: new Date().toISOString() });
         return buildResult({
           reply,
@@ -772,7 +804,7 @@ export async function runRuleEngineTurn(
           awaitingConfirmation: Boolean(preview),
           requiresHighValueConfirm: Boolean(preview?.requiresHighValueConfirm),
           recommendedDishes: offeredFree,
-          quickReplies: ["Yes, place order", "Make it two", "Cancel"],
+          quickReplies: preview?.requiresHighValueConfirm ? ["Yes, review total", "Cancel"] : ["Yes, place order", "Make it two", "Cancel"],
         });
       }
     }
@@ -1018,7 +1050,12 @@ export async function runRuleEngineTurn(
     const matchingDishes = dishKw
       ? safeDishes.filter((d) => dishNeedle.test(d.name))
       : safeDishes;
-    const pool = matchingDishes.length ? matchingDishes : safeDishes;
+    const basePool = matchingDishes.length ? matchingDishes : safeDishes;
+    // Enforce full cart total (subtotal + delivery fee + GST) against explicit maxPrice budget
+    const budgetFittingPool = maxPrice
+      ? basePool.filter((d) => estimateOrderTotal(d.price, qty) <= maxPrice)
+      : basePool;
+    const pool = budgetFittingPool;
     if (pool.length === 0) continue;
 
     if (!chosenDish) {
@@ -1055,6 +1092,19 @@ export async function runRuleEngineTurn(
   }
 
   if (!chosenDish) {
+    if (maxPrice) {
+      const reply = `I couldn't find a safe option in ${city} whose **total bill (including delivery & tax)** stays under **₹${maxPrice}** for ${qty}× serving${qty > 1 ? "s" : ""}. Try increasing your budget slightly or reducing the quantity!`;
+      session.history.push({ role: "assistant", content: reply, timestamp: new Date().toISOString() });
+      return buildResult({
+        reply,
+        toolCalls: trace,
+        startMs,
+        cart: viewCart(user),
+        warnings,
+        askedClarifyingQuestion: true,
+        quickReplies: [`Budget ₹${maxPrice + 100}`, "Suggest cheapest safe dish"],
+      });
+    }
     const reply = `All dishes at the matching restaurants violate your safety constraints (${user.diet}${
       user.allergens.length ? `, allergic to ${user.allergens.join(", ")}` : ""
     }). Please pick another cuisine or dish!`;
@@ -1247,14 +1297,14 @@ export async function runRuleEngineTurn(
     session.pendingConfirmationId = preview.confirmationId;
     session.pendingHighValueAck = preview.requiresHighValueConfirm;
     session.pendingPreviewTotal = preview.cart.total;
-    session.askedHighValueOnce = preview.requiresHighValueConfirm;
+    session.askedHighValueOnce = false;
   }
 
   const safetyNote = `Verified ${user.diet}-safe${user.allergens.length ? ` & ${user.allergens.join("/")}-free` : ""}`;
   const warnBlock =
     warnings.length > 0 ? `\n\n🛡️ _${warnings[0]}_` : "";
   const highValBlock = preview?.requiresHighValueConfirm
-    ? `\n\n⚠️ **High-value order (>₹2,000):** Total is **₹${cart.total}**. Please explicitly confirm (**"Yes, confirm high-value order"**) before I place it.`
+    ? `\n\n⚠️ **High-value order (>₹2,000):** Total is **₹${cart.total}**. Reply **"yes"** to review and I'll ask once more before placing.`
     : `\n\nReply **"yes"** to confirm and place this order, or ask to swap/change quantity.`;
 
   const restMismatchNote =
@@ -1276,7 +1326,7 @@ export async function runRuleEngineTurn(
     warnings: [...(preview?.warnings || []), ...warnings],
     recommendedDishes: offered,
     quickReplies: preview?.requiresHighValueConfirm
-      ? ["Yes, confirm high-value order", "Cancel"]
+      ? ["Yes, review total", "Cancel"]
       : ["Yes, place order", "Make it two", "Swap for less spicy"],
   });
 }
