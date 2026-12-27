@@ -274,6 +274,25 @@ function isDeferredOrConditionalConfirmation(lower: string): boolean {
   );
 }
 
+function getDietBlockReason(label: string, diet: UserProfile["diet"], fullLower: string): string | null {
+  const target = label.toLowerCase();
+  if (/\b(no|without|avoid|free of)\s+(chicken|mutton|lamb|beef|pork|fish|prawn|shrimp|crab|seafood|meat|non[\s-]?veg|egg)\b/.test(fullLower)) {
+    return null;
+  }
+  const hasNonVeg = /\b(chicken|mutton|lamb|beef|pork|fish|prawn|shrimp|crab|seafood|meat|non[\s-]?veg)\b/.test(target);
+  const hasEgg = /\b(egg|omelette|bhurji|anda)\b/.test(target);
+  if ((diet === "veg" || diet === "jain") && hasNonVeg) {
+    return `**${label}** is blocked because your profile is set to **${diet}** (non-vegetarian dishes are restricted by our diet guardrail).`;
+  }
+  if ((diet === "veg" || diet === "jain") && hasEgg) {
+    return `**${label}** is blocked because your profile is set to **${diet}** (egg dishes are restricted by our diet guardrail).`;
+  }
+  if (diet === "eggetarian" && hasNonVeg) {
+    return `**${label}** is blocked because your profile is set to **eggetarian** (meat and seafood dishes are restricted by our diet guardrail).`;
+  }
+  return null;
+}
+
 function isAffirmative(lower: string): boolean {
   return isStrictAffirmative(lower);
 }
@@ -1084,8 +1103,11 @@ export async function runRuleEngineTurn(
     }
     const uniqueAlts = dedupeRecs(alts, 4);
     session.lastOfferedDishes = uniqueAlts;
+    const dietReason = getDietBlockReason(searchLabel, user.diet, lower);
     const reply =
-      `Sorry for the inconvenience, **${searchLabel}** is not available on our menu in ${city} right now. Nothing has been added to your cart.\n\n` +
+      (dietReason
+        ? `I cannot add **${searchLabel}** — ${dietReason} Nothing has been added to your cart.\n\n`
+        : `Sorry for the inconvenience, **${searchLabel}** is not available on our menu in ${city} right now. Nothing has been added to your cart.\n\n`) +
       (uniqueAlts.length > 0
         ? `Here are available **${user.diet}-safe** dishes you can order in ${city} instead:`
         : `Try browsing the Menu button to explore what's open in ${city}.`);
@@ -1519,8 +1541,12 @@ export async function runRuleEngineTurn(
         }
       }
       session.lastOfferedDishes = alts;
-      const reply =
-        alts.length > 0
+      const dietReason = getDietBlockReason(requestedLabel, user.diet, lower);
+      const reply = dietReason
+        ? alts.length > 0
+          ? `I cannot add **${requestedLabel}** — ${dietReason} Nothing has been added to your cart.\n\nHere are **${user.diet}-safe** options you can choose instead:`
+          : `I cannot add **${requestedLabel}** — ${dietReason} Nothing has been added to your cart. Would you like to explore **${user.diet}-safe** dishes instead?`
+        : alts.length > 0
           ? `Sorry for the inconvenience, **${requestedLabel}** is not available on our menu in ${city} right now. Nothing has been added to your cart.\n\nHere are similar available options you can choose instead:`
           : `Sorry for the inconvenience, **${requestedLabel}** is not available on our menu in ${city} right now. Would you like to explore North Indian, Biryani, or South Indian dishes instead?`;
       session.history.push({ role: "assistant", content: reply, timestamp: new Date().toISOString() });

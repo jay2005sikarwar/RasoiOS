@@ -326,3 +326,21 @@ test("cross-restaurant cart addition asks before replacing the existing cart", a
   assert.equal(keepTurn.cart?.restaurantId, initialRestId);
   assert.equal(session.pendingCartReplacement, null);
 });
+
+test("chicken requested by vegetarian user explains diet restriction instead of unavailable", async () => {
+  initDb(":memory:");
+  seedCatalogIfNeeded(true);
+  const { user } = createEvalToken({
+    diet: "veg",
+    allergens: ["peanut"],
+    city: "Bengaluru",
+    budget: 500,
+  });
+  const session = getAgentSession(user.id);
+
+  const turn = await runRuleEngineTurn(user, session, "order chicken");
+  assert.equal(turn.order, null);
+  assert.equal(turn.cart?.items.length, 0);
+  assert.match(turn.reply, /diet guardrail|profile is set to \*\*veg\*\*/i);
+  assert.doesNotMatch(turn.reply, /not available on our menu/i);
+});
