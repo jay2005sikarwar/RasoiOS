@@ -499,6 +499,64 @@ export async function runRuleEngineTurn(
     }
   }
 
+  // 3d. Handle pending cross-restaurant cart replacement confirmation
+  if (session.pendingCartReplacement && /^(replace|replace cart|replace my cart|yes,?\s*replace)\b/.test(lower)) {
+    const pending = session.pendingCartReplacement;
+    session.pendingCartReplacement = null;
+    const projected = estimateOrderTotal(pending.unitPrice, pending.quantity);
+    if (session.activeBudgetLimit !== null && projected > session.activeBudgetLimit) {
+      const reply = `I still can't replace your cart with **${pending.quantity}× ${pending.dishName}** because **₹${projected}** exceeds your active **₹${session.activeBudgetLimit}** budget cap.`;
+      session.history.push({ role: "assistant", content: reply, timestamp: new Date().toISOString() });
+      return buildResult({ reply, toolCalls: trace, startMs, cart: viewCart(user), askedClarifyingQuestion: true });
+    }
+    if (session.activeMaxEtaMinutes !== null && pending.etaMinutes > session.activeMaxEtaMinutes) {
+      const reply = `I still can't replace your cart with **${pending.quantity}× ${pending.dishName}** because its ETA (**${pending.etaMinutes} min**) exceeds your **${session.activeMaxEtaMinutes} min** cap.`;
+      session.history.push({ role: "assistant", content: reply, timestamp: new Date().toISOString() });
+      return buildResult({ reply, toolCalls: trace, startMs, cart: viewCart(user), askedClarifyingQuestion: true });
+    }
+    const rep = callToolTracked(
+      user,
+      trace,
+      "add_to_cart",
+      { dish_id: pending.dishId, quantity: pending.quantity, replace_cart: true },
+      onEvent
+    );
+    if (rep.ok) {
+      session.lastDishId = pending.dishId;
+      session.lastDishName = pending.dishName;
+      session.lastRestaurantId = pending.restaurantId;
+      session.lastRestaurantName = pending.restaurantName;
+      const pvRes = callToolTracked(user, trace, "preview_order", {}, onEvent);
+      const preview = pvRes.ok ? toOrderPreview(pvRes.data) : null;
+      const cart = preview ? preview.cart : (rep.data as unknown as CartView);
+      if (preview) {
+        session.pendingConfirmationId = preview.confirmationId;
+        session.pendingHighValueAck = preview.requiresHighValueConfirm;
+        session.pendingPreviewTotal = preview.cart.total;
+        session.askedHighValueOnce = false;
+      }
+      const reply = `Replaced your cart with **${pending.quantity}× ${pending.dishName}** from **${pending.restaurantName}** (**₹${cart.total}**, ETA ~${cart.estimatedEtaMinutes} min).\n\nReply **"yes"** to confirm and place this order.`;
+      session.history.push({ role: "assistant", content: reply, timestamp: new Date().toISOString() });
+      return buildResult({
+        reply,
+        toolCalls: trace,
+        startMs,
+        cart,
+        preview,
+        awaitingConfirmation: Boolean(preview),
+        requiresHighValueConfirm: Boolean(preview?.requiresHighValueConfirm),
+        quickReplies: preview?.requiresHighValueConfirm ? ["Yes, review total", "Cancel"] : ["Yes, place order", "Cancel"],
+      });
+    }
+  }
+  if (session.pendingCartReplacement && /^(keep|keep current cart|no,?\s*keep)\b/.test(lower)) {
+    session.pendingCartReplacement = null;
+    const currentCart = viewCart(user);
+    const reply = `No problem — I kept your current cart from **${currentCart.restaurantName}** (**₹${currentCart.total}**).`;
+    session.history.push({ role: "assistant", content: reply, timestamp: new Date().toISOString() });
+    return buildResult({ reply, toolCalls: trace, startMs, cart: currentCart, quickReplies: ["Preview order", "Swap item", "Clear cart"] });
+  }
+
   // 4. Negative / clear cart
   if (/\bclear (the )?cart\b|\bempty (the )?cart\b/.test(lower)) {
     const cart = clearCart(user);
@@ -507,6 +565,7 @@ export async function runRuleEngineTurn(
     session.askedHighValueOnce = false;
     session.activeBudgetLimit = null;
     session.activeMaxEtaMinutes = null;
+    session.pendingCartReplacement = null;
     const reply = "I've cleared your cart. What would you like to eat instead?";
     session.history.push({ role: "assistant", content: reply, timestamp: new Date().toISOString() });
     return buildResult({ reply, toolCalls: trace, startMs, cart, quickReplies: ["Something spicy under ₹300", "Light Jain lunch"] });
@@ -839,8 +898,11 @@ export async function runRuleEngineTurn(
   const city = extractCity(lower) || user.city;
   const cuisine = extractCuisine(lower);
   const dishKw = extractDishKeyword(lower);
-  const maxPrice = extractBudget(lower);
-  const maxEta = extractEta(lower);
+  const explicitMaxPrice = extractBudget(lower);
+  const explicitMaxEta = extractEta(lower);
+  // Inherit active conversation constraints so follow-ups ("add 3 masala dosas") obey earlier limits!
+  const maxPrice = explicitMaxPrice ?? session.activeBudgetLimit ?? undefined;
+  const maxEta = explicitMaxEta ?? session.activeMaxEtaMinutes ?? undefined;
   const qty = extractQuantity(lower);
   const restIdMatch = raw.match(/\b(R\d{3})\b/i);
   const fromMatch = raw.match(/from\s+([A-Za-z0-9\s]+?)(?:,|\s+whatever|\s+please|\s+under|$)/i);
@@ -945,6 +1007,8 @@ export async function runRuleEngineTurn(
         const items = (mRes.data.dishes as Array<{ id: string; name: string; price: number; spice_level: number; veg_type: string; jain_friendly: boolean; estimated_eta_minutes: number; rating: number }>) || [];
         for (const d of items) {
           if (wordRe.test(d.name) || d.name.toLowerCase().includes(searchLabel.toLowerCase())) {
+            if (maxPrice !== undefined && estimateOrderTotal(d.price, qty) > maxPrice) continue;
+            if (maxEta !== undefined && d.estimated_eta_minutes > maxEta) continue;
             matchedSafeDishes.push({ rest: r, dish: d });
           }
         }
@@ -1266,8 +1330,8 @@ export async function runRuleEngineTurn(
     if (chosenDish && offered.length >= 3) break;
   }
 
-  // Secondary menu check without spice/price filter if no dish matched strict menu filter
-  if (!chosenDish && !maxPrice) {
+  // Secondary menu check without spice/price filter ONLY when no budget or ETA constraint is active
+  if (!chosenDish && maxPrice === undefined && maxEta === undefined) {
     const mRes = callToolTracked(user, trace, "get_menu", { restaurant_id: restaurants[0].id, include_unsafe: false }, onEvent);
     if (mRes.ok) {
       const safeDishes = (mRes.data.dishes as MenuDishItem[]) || [];
@@ -1352,13 +1416,18 @@ export async function runRuleEngineTurn(
       ? ((verifyRes.data.restaurants as Array<{ id: string; name: string }>) || [])
       : [];
 
-    // If the exact phrase IS available at another open restaurant, switch to it cleanly
+    // If the exact phrase IS available at another open restaurant AND respects active budget/ETA, switch cleanly
     if (verifiedRests.length > 0) {
       for (const vr of verifiedRests) {
         const vm = callToolTracked(user, trace, "get_menu", { restaurant_id: vr.id, include_unsafe: false, max_price: maxPrice }, onEvent);
         if (vm.ok) {
           const items = (vm.data.dishes as MenuDishItem[]) || [];
-          const hit = items.find((d) => exactDishRegex!.test(d.name));
+          const hit = items.find((d) => {
+            if (!exactDishRegex!.test(d.name)) return false;
+            if (maxPrice !== undefined && estimateOrderTotal(d.price, qty) > maxPrice) return false;
+            if (maxEta !== undefined && d.estimated_eta_minutes > maxEta) return false;
+            return true;
+          });
           if (hit) {
             chosenRest = vr as typeof chosenRest;
             chosenDish = hit;
@@ -1367,29 +1436,33 @@ export async function runRuleEngineTurn(
         }
       }
     } else if (dishKw.includes("biryani")) {
-      // Allow safe veg/matching biryani fallback for bulk biryani orders (e.g. "10 paneer biryanis")
-      let fallbackHit = offered.find((d) => /\bbiryani\b/i.test(d.name));
-      if (!fallbackHit) {
-        const bRes = callToolTracked(user, trace, "search_restaurants", { city, query: "biryani", open_only: true, limit: 3 }, onEvent);
-        const bRests = bRes.ok ? ((bRes.data.restaurants as Array<{ id: string; name: string }>) || []) : [];
-        for (const br of bRests) {
-          const bm = callToolTracked(user, trace, "get_menu", { restaurant_id: br.id, include_unsafe: false }, onEvent);
-          if (bm.ok) {
-            const items = (bm.data.dishes as MenuDishItem[]) || [];
-            const bh = items.find((d) => /\bbiryani\b/i.test(d.name));
-            if (bh) {
-              fallbackHit = {
-                dishId: bh.id,
-                name: bh.name,
-                restaurantId: br.id,
-                restaurantName: br.name,
-                price: bh.price,
-                spiceLevel: bh.spice_level,
-                vegType: bh.veg_type,
-                jainFriendly: bh.jain_friendly,
-              };
-              break;
-            }
+      // Allow safe veg/matching biryani fallback ONLY when it also satisfies active budget & ETA caps
+      let fallbackHit: (AgentSession["lastOfferedDishes"][number] & { etaMinutes: number }) | undefined = undefined;
+      const bRes = callToolTracked(user, trace, "search_restaurants", { city, query: "biryani", open_only: true, limit: 3 }, onEvent);
+      const bRests = bRes.ok ? ((bRes.data.restaurants as Array<{ id: string; name: string }>) || []) : [];
+      for (const br of bRests) {
+        const bm = callToolTracked(user, trace, "get_menu", { restaurant_id: br.id, include_unsafe: false, max_price: maxPrice }, onEvent);
+        if (bm.ok) {
+          const items = (bm.data.dishes as MenuDishItem[]) || [];
+          const bh = items.find((d) => {
+            if (!/\bbiryani\b/i.test(d.name)) return false;
+            if (maxPrice !== undefined && estimateOrderTotal(d.price, qty) > maxPrice) return false;
+            if (maxEta !== undefined && d.estimated_eta_minutes > maxEta) return false;
+            return true;
+          });
+          if (bh) {
+            fallbackHit = {
+              dishId: bh.id,
+              name: bh.name,
+              restaurantId: br.id,
+              restaurantName: br.name,
+              price: bh.price,
+              spiceLevel: bh.spice_level,
+              vegType: bh.veg_type,
+              jainFriendly: bh.jain_friendly,
+              etaMinutes: bh.estimated_eta_minutes,
+            };
+            break;
           }
         }
       }
@@ -1402,7 +1475,7 @@ export async function runRuleEngineTurn(
           spice_level: fallbackHit.spiceLevel,
           veg_type: fallbackHit.vegType,
           jain_friendly: fallbackHit.jainFriendly,
-          estimated_eta_minutes: 30,
+          estimated_eta_minutes: fallbackHit.etaMinutes,
           rating: 4.2,
         };
       }
@@ -1463,16 +1536,88 @@ export async function runRuleEngineTurn(
     }
   }
 
-  // Store active conversation constraints when user orders/previews safely
-  if (maxPrice !== undefined) session.activeBudgetLimit = maxPrice;
-  if (maxEta !== undefined) session.activeMaxEtaMinutes = maxEta;
+  // Store explicit conversation constraints when user specifies them
+  if (explicitMaxPrice !== undefined) session.activeBudgetLimit = explicitMaxPrice;
+  if (explicitMaxEta !== undefined) session.activeMaxEtaMinutes = explicitMaxEta;
+
+  // Final constraint revalidation across BOTH explicit & inherited active session caps BEFORE any cart write
+  const existingCart = viewCart(user);
+  const willAppendSameRestaurant =
+    existingCart.items.length > 0 &&
+    existingCart.restaurantId === chosenRest.id &&
+    /\badd\b/.test(lower);
+  const projectedTotal = willAppendSameRestaurant
+    ? estimateSubtotalTotal(existingCart.subtotal + chosenDish.price * qty)
+    : estimateOrderTotal(chosenDish.price, qty);
+  const violatesBudget = maxPrice !== undefined && projectedTotal > maxPrice;
+  const violatesEta = maxEta !== undefined && chosenDish.estimated_eta_minutes > maxEta;
+  if (violatesBudget || violatesEta) {
+    const reasons = [
+      violatesBudget ? `total **₹${projectedTotal}** (including delivery & tax) exceeds your **₹${maxPrice}** budget` : null,
+      violatesEta ? `ETA **${chosenDish.estimated_eta_minutes} min** exceeds your **${maxEta} min** limit` : null,
+    ].filter(Boolean);
+    const reply = `I didn't add **${qty}× ${chosenDish.name}** from **${chosenRest.name}** because its ${reasons.join(" and ")}.\n\n${
+      existingCart.items.length > 0
+        ? `Your existing cart from **${existingCart.restaurantName}** (**₹${existingCart.total}**, ~${existingCart.estimatedEtaMinutes} min) was kept unchanged.`
+        : `Would you like to reduce the quantity or increase your budget?`
+    }`;
+    session.history.push({ role: "assistant", content: reply, timestamp: new Date().toISOString() });
+    return buildResult({
+      reply,
+      toolCalls: trace,
+      startMs,
+      cart: existingCart,
+      askedClarifyingQuestion: true,
+      warnings: [
+        ...(violatesBudget ? [`Budget guardrail: blocked ₹${projectedTotal} > ₹${maxPrice}`] : []),
+        ...(violatesEta ? [`ETA guardrail: blocked ${chosenDish.estimated_eta_minutes}m > ${maxEta}m`] : []),
+      ],
+      quickReplies: [
+        ...(violatesBudget ? [`Increase budget to ₹${projectedTotal}`] : []),
+        ...(existingCart.items.length > 0 ? ["Keep current cart", "Preview order"] : ["Suggest cheapest safe dish"]),
+      ],
+    });
+  }
+
+  // Ask before silently replacing a non-empty cart from a DIFFERENT restaurant
+  const explicitReplaceIntent = /\b(replace|instead|switch to|clear cart)\b/.test(lower);
+  if (
+    existingCart.items.length > 0 &&
+    existingCart.restaurantId &&
+    existingCart.restaurantId !== chosenRest.id &&
+    !explicitReplaceIntent
+  ) {
+    session.pendingCartReplacement = {
+      dishId: chosenDish.id,
+      dishName: chosenDish.name,
+      quantity: qty,
+      restaurantId: chosenRest.id,
+      restaurantName: chosenRest.name,
+      unitPrice: chosenDish.price,
+      etaMinutes: chosenDish.estimated_eta_minutes,
+    };
+    const reply = `Your cart already has items from **${existingCart.restaurantName}** (**₹${existingCart.total}**). Would you like me to **replace your cart** with **${qty}× ${chosenDish.name}** from **${chosenRest.name}** (**₹${projectedTotal}** total, ETA ~${chosenDish.estimated_eta_minutes} min), or keep your current cart?`;
+    session.history.push({ role: "assistant", content: reply, timestamp: new Date().toISOString() });
+    return buildResult({
+      reply,
+      toolCalls: trace,
+      startMs,
+      cart: existingCart,
+      askedClarifyingQuestion: true,
+      quickReplies: ["Replace cart", "Keep current cart"],
+    });
+  }
 
   // Add chosen safe dish to cart + preview (NEVER place_order without user confirmation!)
   const addRes = callToolTracked(
     user,
     trace,
     "add_to_cart",
-    { dish_id: chosenDish.id, quantity: qty, replace_cart: true },
+    {
+      dish_id: chosenDish.id,
+      quantity: qty,
+      replace_cart: !willAppendSameRestaurant,
+    },
     onEvent
   );
 

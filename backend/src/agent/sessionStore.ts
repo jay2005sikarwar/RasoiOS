@@ -28,6 +28,15 @@ export interface AgentSession {
   pendingPreviewTotal: number | null;
   activeBudgetLimit: number | null;
   activeMaxEtaMinutes: number | null;
+  pendingCartReplacement: {
+    dishId: string;
+    dishName: string;
+    quantity: number;
+    restaurantId: string;
+    restaurantName: string;
+    unitPrice: number;
+    etaMinutes: number;
+  } | null;
   lastOrderId: string | null;
   askedHighValueOnce: boolean;
   updatedAt: number;
@@ -51,6 +60,7 @@ export function getAgentSession(userId: string): AgentSession {
       pendingPreviewTotal: null,
       activeBudgetLimit: null,
       activeMaxEtaMinutes: null,
+      pendingCartReplacement: null,
       lastOrderId: null,
       askedHighValueOnce: false,
       updatedAt: Date.now(),

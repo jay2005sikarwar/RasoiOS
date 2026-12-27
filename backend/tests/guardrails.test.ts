@@ -264,3 +264,65 @@ test("conditional reply 'Yes, but don't order yet' responds politely without sea
   assert.match(turn2.reply, /Understood, I won't place the order yet/i);
   assert.equal(turn2.cart?.items.length, turn1.cart.items.length, "Cart items must remain intact");
 });
+
+test("follow-up 'Add 3 masala dosas to my cart' respects active ₹300/30m caps and never silently replaces cart", async () => {
+  initDb(":memory:");
+  seedCatalogIfNeeded(true);
+  const { user } = createEvalToken({
+    diet: "veg",
+    allergens: ["peanut"],
+    city: "Bengaluru",
+    budget: 500,
+  });
+  const session = getAgentSession(user.id);
+
+  // Turn 1 sets active budget ₹300 and ETA 30m
+  const turn1 = await runRuleEngineTurn(
+    user,
+    session,
+    "Order something spicy under ₹300 within 30 minutes, no peanuts, I am vegetarian"
+  );
+  assert.ok(turn1.cart && turn1.cart.items.length > 0);
+  assert.ok(turn1.cart.total <= 300);
+  assert.ok((turn1.cart.estimatedEtaMinutes ?? 999) <= 30);
+  const origRestId = turn1.cart.restaurantId;
+  const origTotal = turn1.cart.total;
+
+  // Turn 2: exact live audit failure — must NOT jump to ₹1,080 / 36m or silently wipe Turn 1's restaurant
+  const turn2 = await runRuleEngineTurn(user, session, "Add 3 masala dosas to my cart.");
+  assert.equal(turn2.order, null);
+  assert.ok(turn2.cart, "Existing cart must remain present");
+  assert.ok(turn2.cart.total <= 300, `Follow-up violated active ₹300 cap: ₹${turn2.cart.total}`);
+  assert.ok((turn2.cart.estimatedEtaMinutes ?? 999) <= 30, `Follow-up violated active 30m ETA cap: ${turn2.cart.estimatedEtaMinutes}m`);
+  assert.equal(turn2.cart.restaurantId, origRestId, "Must NOT silently replace cart with a different restaurant");
+  assert.equal(turn2.cart.total, origTotal, "Blocked follow-up must keep original cart unchanged");
+});
+
+test("cross-restaurant cart addition asks before replacing the existing cart", async () => {
+  initDb(":memory:");
+  seedCatalogIfNeeded(true);
+  const { user } = createEvalToken({
+    diet: "veg",
+    allergens: [],
+    city: "Bengaluru",
+    budget: 1500,
+  });
+  const session = getAgentSession(user.id);
+
+  const rests = searchRestaurants(user, { city: "Bengaluru", open_only: true, limit: 10 }).restaurants;
+  const firstMenu = getMenu(user, rests[0].id, { includeUnsafe: false }).dishes;
+  addToCart(user, firstMenu[0].id, 1, { replaceCart: true });
+  const initialRestId = rests[0].id;
+  const otherRest = rests.find((r) => r.id !== initialRestId)!;
+
+  const turn = await runRuleEngineTurn(user, session, `Order something from ${otherRest.id}`);
+  assert.equal(turn.cart?.restaurantId, initialRestId, "Must NOT silently overwrite cart from another restaurant");
+  assert.equal(turn.askedClarifyingQuestion, true);
+  assert.ok(session.pendingCartReplacement, "Should stage pending replacement until user confirms");
+  assert.match(turn.reply, /replace your cart/i);
+
+  // Keeping current cart clears pending replacement cleanly
+  const keepTurn = await runRuleEngineTurn(user, session, "Keep current cart");
+  assert.equal(keepTurn.cart?.restaurantId, initialRestId);
+  assert.equal(session.pendingCartReplacement, null);
+});

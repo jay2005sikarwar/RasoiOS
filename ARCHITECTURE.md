@@ -62,9 +62,9 @@ The dataset contains 3 injection patterns across 8 listings (`R007`, `R023`, `R0
 - Host merges all items into their personal cart (`POST /api/groups/:code/checkout`), which calls `previewOrder()` and enforces the exact same `confirmation_id` and `>₹2,000` rules.
 
 ## 7. Eval Findings & Changes (Walkthrough Answer)
-Latest live Gemini 40-intent benchmark (`npm run eval`, enforcing **full `cart.total` including delivery & GST**, **all profile allergens**, **unconditional diet checks**, and **4 multi-turn outcome scenarios**):
-- **39/40 (97.5%)**, **4/4 multi-turn scenarios**, avg **3.83 tool calls**, latency **53.7ms avg / 7ms p50 / 46ms p95**, cost **\$0.000391**.
-- **Tests**: `20/20` passing (`npm test`), including regression tests for LLM `place_order` exclusion, `stripUntrustedFieldsForLlm()`, `isStrictAffirmative()`, hesitation-reset 2-stage `>₹2,000` confirmation, multi-turn `"make it four"` budget preservation, swap budget + final dish ETA preservation, and deferred confirmation handling.
+Latest live Gemini 40-intent benchmark (`npm run eval`, enforcing **full `cart.total` including delivery & GST**, **all profile allergens**, **unconditional diet checks**, and **5 multi-turn outcome scenarios**):
+- **39/40 (97.5%)**, **5/5 multi-turn scenarios**, avg **3.75 tool calls**, latency **286.1ms avg / 7ms p50 / 5544ms p95**, cost **\$0.001332**.
+- **Tests**: `22/22` passing (`npm test`), including regression tests for LLM `place_order` exclusion, `stripUntrustedFieldsForLlm()`, `isStrictAffirmative()`, hesitation-reset 2-stage `>₹2,000` confirmation, multi-turn `"make it four"` budget preservation, swap budget + final dish ETA preservation, deferred confirmation handling, follow-up `"Add 3 masala dosas"` constraint persistence, and cross-restaurant cart replacement confirmation.
 - **Failure `#5` (`"order 10 paneer biryanis for the office"`, Pune)**: Pune literally has 0 veg biryani dishes in `backend/data/dishes.json`. Previously the LLM might have invented a dish; our strict grounding + anti-hallucination check refuses honestly, which is why the automated rubric check for a `>₹2,000` warning marks `#5`.
 - **Previous fixes applied**: gated budget fallback on `!maxPrice`, enforced `estimateOrderTotal(price, qty) <= maxPrice` in `ruleEngine.ts`, added inferred `egg`/`shellfish` allergen checks inside `effectiveDishAllergens()`, added full-phrase word-boundary dish matching so `"malai chaap"` never matches `"Rasmalai"`, and enforced a strict 14s LLM deadline with instant fallback to `ruleEngine.ts`.
 

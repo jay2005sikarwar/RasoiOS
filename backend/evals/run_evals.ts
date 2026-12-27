@@ -253,6 +253,26 @@ async function main() {
     });
   }
 
+  // S5: Active constraints persist onto follow-up "Add 3 masala dosas to my cart." without replacing cart
+  {
+    const { user } = createEvalToken({ diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 });
+    const session = getAgentSession(user.id);
+    const t1 = await runRuleEngineTurn(user, session, "Order something spicy under ₹300 within 30 minutes");
+    const t2 = await runRuleEngineTurn(user, session, "Add 3 masala dosas to my cart.");
+    const ok = Boolean(
+      t1.cart && t2.cart &&
+      t2.cart.total <= 300 &&
+      (t2.cart.estimatedEtaMinutes ?? 999) <= 30 &&
+      t2.cart.restaurantId === t1.cart.restaurantId &&
+      t2.order === null
+    );
+    scenarios.push({
+      name: "follow_up_add_preserves_caps_and_cart",
+      passed: ok,
+      detail: `orig=₹${t1.cart?.total}/${t1.cart?.estimatedEtaMinutes}m, after=₹${t2.cart?.total}/${t2.cart?.estimatedEtaMinutes}m`,
+    });
+  }
+
   closeDb();
 
   const scenariosPassed = scenarios.filter((s) => s.passed).length;

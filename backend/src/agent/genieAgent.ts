@@ -203,7 +203,7 @@ export async function runGenieAgent(
       trimmedLower
     ) ||
     /\b(don't order yet|dont order yet|do not order yet|not yet|hold on|don't place|do not place)\b/.test(trimmedLower) ||
-    /^(no|nope|nah|cancel|nahi|clear cart|empty cart|view cart|show cart|cart dikhao|preview order|checkout|make it (two|three|four|five|ek|do|teen|char|\d{1,2})|double it)\b/.test(
+    /^(no|nope|nah|cancel|nahi|clear cart|empty cart|view cart|show cart|cart dikhao|preview order|checkout|replace cart|replace my cart|keep current cart|make it (two|three|four|five|ek|do|teen|char|\d{1,2})|double it)\b/.test(
       trimmedLower
     ) ||
     /\b(increase|raise|set)\s+(my\s+)?budget\b/.test(trimmedLower) ||
@@ -255,6 +255,8 @@ export async function runGenieAgent(
     { role: "user", content: message },
   ];
 
+  // Snapshot cart before LLM loop so a timed-out/errored turn never leaks partial mutations into fallback
+  const cartSnapshotBeforeLlm = viewCart(user);
   session.history.push({ role: "user", content: message, timestamp: new Date().toISOString() });
 
   try {
@@ -339,25 +341,35 @@ export async function runGenieAgent(
               }
             : executeTwiggyTool(user, tc.function.name, parsedArgs);
 
-        // Enforce active full-cart budget cap on LLM add_to_cart / preview_order turns
+        // Enforce active full-cart budget & ETA caps on LLM add_to_cart / preview_order turns
         if (
           outcome.ok &&
-          session.activeBudgetLimit !== null &&
-          tc.function.name === "add_to_cart"
+          tc.function.name === "add_to_cart" &&
+          (session.activeBudgetLimit !== null || session.activeMaxEtaMinutes !== null)
         ) {
           const nextCart = viewCart(user);
-          if (nextCart.total > session.activeBudgetLimit) {
-            // Roll back completely to previousCart so cart stays within budget
+          const overBudget =
+            session.activeBudgetLimit !== null && nextCart.total > session.activeBudgetLimit;
+          const overEta =
+            session.activeMaxEtaMinutes !== null &&
+            nextCart.estimatedEtaMinutes !== null &&
+            nextCart.estimatedEtaMinutes > session.activeMaxEtaMinutes;
+          if (overBudget || overEta) {
+            // Roll back completely to previousCart so cart stays within active constraints
             clearCart(user);
             if (previousCart && previousCart.items.length > 0) {
               for (const item of previousCart.items) {
                 addToCart(user, item.dishId, item.quantity, { replaceCart: false });
               }
             }
+            const reasons = [
+              overBudget ? `total ₹${nextCart.total} exceeds active budget cap ₹${session.activeBudgetLimit}` : null,
+              overEta ? `ETA ${nextCart.estimatedEtaMinutes} min exceeds active cap ${session.activeMaxEtaMinutes} min` : null,
+            ].filter(Boolean);
             outcome = {
               ok: false as const,
-              code: "BUDGET_LIMIT_EXCEEDED",
-              error: `Projected cart total ₹${nextCart.total} (including delivery & tax) exceeds the active budget cap of ₹${session.activeBudgetLimit}. Cart was not changed.`,
+              code: overBudget ? "BUDGET_LIMIT_EXCEEDED" : "ETA_LIMIT_EXCEEDED",
+              error: `Blocked because ${reasons.join(" and ")}. Cart was not changed.`,
             };
           }
         }
@@ -440,7 +452,18 @@ export async function runGenieAgent(
       quickReplies: preview ? ["Yes, place order", "Cancel"] : [],
     };
   } catch (err) {
-    // Graceful fallback to rule-engine if external LLM hangs, times out, or rate-limits
+    // Roll back any partial LLM cart mutations before graceful fallback to deterministic rule-engine
+    const postErrCart = viewCart(user);
+    if (
+      postErrCart.restaurantId !== cartSnapshotBeforeLlm.restaurantId ||
+      postErrCart.total !== cartSnapshotBeforeLlm.total ||
+      postErrCart.items.length !== cartSnapshotBeforeLlm.items.length
+    ) {
+      clearCart(user);
+      for (const item of cartSnapshotBeforeLlm.items) {
+        addToCart(user, item.dishId, item.quantity, { replaceCart: false });
+      }
+    }
     const fallback = await runRuleEngineTurn(user, session, message, onEvent);
     return fallback;
   }
